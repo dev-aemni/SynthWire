@@ -1,0 +1,6 @@
+{
+  "name": "WaveCircuit",
+  "description": "Real-time 2D modular audio synthesizer and DSP circuit sandbox with live oscilloscope, mic input, oscillators, filters, EQ, and envelopes.",
+  "requestFramePermissions": ["MICROPHONE"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
