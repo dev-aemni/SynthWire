@@ -1181,6 +1181,31 @@ fun ComponentBadgeGlyph(type: ModuleType, accent: Color, modifier: Modifier = Mo
         drawCircle(accent, radius = 2.dp.toPx(), center = Offset(w * 0.84f, h * 0.72f))
         drawLine(accent, Offset(w * 0.16f, h * 0.50f), Offset(w * 0.82f, h * 0.28f), strokeWidth = sw)
       }
+      ModuleType.REVERB -> {
+        drawCircle(accent, radius = w * 0.14f, center = Offset(w * 0.26f, h * 0.5f))
+        for (rFrac in listOf(0.32f, 0.52f, 0.72f)) {
+          drawArc(
+            color = accent.copy(alpha = 1.15f - rFrac),
+            startAngle = -55f,
+            sweepAngle = 110f,
+            useCenter = false,
+            topLeft = Offset(w * (0.26f - rFrac), h * (0.5f - rFrac)),
+            size = Size(w * rFrac * 2f, h * rFrac * 2f),
+            style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round),
+          )
+        }
+      }
+      ModuleType.VOLUME_CONTROL -> {
+        val wedge =
+          Path().apply {
+            moveTo(w * 0.10f, h * 0.74f)
+            lineTo(w * 0.88f, h * 0.24f)
+            lineTo(w * 0.88f, h * 0.74f)
+            close()
+          }
+        drawPath(wedge, accent.copy(alpha = 0.25f))
+        drawPath(wedge, accent, style = stroke)
+      }
       ModuleType.BITCRUSHER -> {
         val steps = Path().apply {
           moveTo(w * 0.08f, h * 0.74f)

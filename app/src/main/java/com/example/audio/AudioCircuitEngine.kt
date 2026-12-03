@@ -76,6 +76,9 @@ internal class DspGraphRunner(
   private val filePlayers = ConcurrentHashMap<String, AudioFilePlayerDsp>()
   private val filters = ConcurrentHashMap<String, BiquadDsp>()
   private val delays = ConcurrentHashMap<String, DelayDsp>()
+  private val reverbs = ConcurrentHashMap<String, ReverbDsp>()
+  private val outReverbs = ConcurrentHashMap<String, ReverbDsp>()
+  private val volumeControls = ConcurrentHashMap<String, VolumeControlDsp>()
   private val audioInputs = ConcurrentHashMap<String, AudioInputDsp>()
 
   val portValues = HashMap<String, Float>(128)
@@ -112,6 +115,9 @@ internal class DspGraphRunner(
     filePlayers.keys.retainAll(activeIds)
     filters.keys.retainAll(activeIds)
     delays.keys.retainAll(activeIds)
+    reverbs.keys.retainAll(activeIds)
+    outReverbs.keys.retainAll(activeIds)
+    volumeControls.keys.retainAll(activeIds)
     bitcrushers.keys.retainAll(activeIds)
     noiseGates.keys.retainAll(activeIds)
     audioInputs.keys.retainAll(activeIds)
@@ -357,7 +363,8 @@ internal class DspGraphRunner(
         ModuleType.POTENTIOMETER -> {
           val dsp = pots.getOrPut(module.id) { PotentiometerDsp() }
           val (audIn, _) = sumPort("in")
-          val out = dsp.process(params, audIn)
+          val (refIn, _) = sumPort("ref")
+          val out = dsp.process(params, audIn, refIn)
           portValues["${module.id}:out"] = out
           recordEnergy(out)
         }
@@ -501,6 +508,21 @@ internal class DspGraphRunner(
           portValues["${module.id}:out"] = out
           recordEnergy(out)
         }
+        ModuleType.REVERB -> {
+          val dsp = reverbs.getOrPut(module.id) { ReverbDsp(sampleRate) }
+          val (audIn, _) = sumPort("in")
+          val out = dsp.process(params, audIn)
+          portValues["${module.id}:out"] = out
+          recordEnergy(out)
+        }
+        ModuleType.VOLUME_CONTROL -> {
+          val dsp = volumeControls.getOrPut(module.id) { VolumeControlDsp() }
+          val (audIn, _) = sumPort("in")
+          val (cv, _) = sumPort("cv")
+          val out = dsp.process(params, audIn, cv)
+          portValues["${module.id}:out"] = out
+          recordEnergy(out)
+        }
         ModuleType.BITCRUSHER -> {
           val dsp = bitcrushers.getOrPut(module.id) { BitcrusherDsp() }
           val (audIn, _) = sumPort("in")
@@ -518,9 +540,17 @@ internal class DspGraphRunner(
         ModuleType.AUDIO_OUT -> {
           val (audIn, hasInput) = sumPort("in")
           if (hasInput) outConnected = true
+          val revDsp = outReverbs.getOrPut(module.id) { ReverbDsp(sampleRate) }
+          val reverbed =
+            if (!params.muted && hasInput && params.reverbMix > 0.005f) {
+              revDsp.process(audIn, params.reverbSize, params.reverbDamping, params.reverbMix)
+            } else {
+              audIn
+            }
           val scaled =
             if (params.muted || !hasInput) 0f
-            else tanh((audIn * params.masterGain).toDouble()).toFloat() * 0.88f
+            else tanh((reverbed * params.masterGain).toDouble()).toFloat() * 0.88f
+          portValues["${module.id}:out"] = scaled
           masterOutSample += scaled
           recordEnergy(scaled)
         }
@@ -1016,10 +1046,9 @@ class AudioCircuitEngine {
           }
           if ((sampleIdx and 3) == 0) {
             for (m in graph.modulesInOrder) {
-              if (m.type == ModuleType.VISUALIZER) {
+              if (m.type == ModuleType.VISUALIZER || m.type == ModuleType.AUDIO_OUT) {
                 val arr = visualizerScopes.getOrPut(m.id) { FloatArray(64) }
                 val sig = runner.portValues["${m.id}:out"] ?: 0f
-                // Shift 1 step cheaply or store ring? Ring with shifted copy on telemetry is nicer; write at (sampleIdx shr 2)
                 arr[(sampleIdx shr 2) % 64] = sig
               }
             }

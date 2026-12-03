@@ -65,6 +65,142 @@ fun ModuleHardwareVisualWell(
   if (heightDp <= 0f) return
 
   when (module.type) {
+    ModuleType.AUDIO_OUT ->
+      AudioOutDefaultVisualizerCanvas(
+        module = module,
+        telemetryFlow = telemetryFlow,
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+
+    ModuleType.AMPLIFIER_MACHINE -> {
+      val p = module.params
+      KnobBankFaceplate(
+        knobs =
+          listOf(
+            RegulatorKnobSpec("PIT", ((p.ampPitchSemitones + 12f) / 24f).coerceIn(0f, 1f), SignalAmber),
+            RegulatorKnobSpec("BAS", ((p.ampBassDb + 18f) / 36f).coerceIn(0f, 1f), accent),
+            RegulatorKnobSpec("TRB", ((p.ampTrebleDb + 18f) / 36f).coerceIn(0f, 1f), PhosphorCyan),
+            RegulatorKnobSpec("REV", p.reverbMix.coerceIn(0f, 1f), Color(0xFF818CF8)),
+            RegulatorKnobSpec("VOL", (p.ampMasterVol / 1.3f).coerceIn(0f, 1f), SignalEmerald),
+          ),
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+    }
+
+    ModuleType.CLASS_A_AMP -> {
+      val p = module.params
+      KnobBankFaceplate(
+        knobs =
+          listOf(
+            RegulatorKnobSpec("GAIN", ((p.preampGain - 0.5f) / 7.5f).coerceIn(0f, 1f), accent),
+            RegulatorKnobSpec("SAG", (p.classASag / 1.2f).coerceIn(0f, 1f), SignalAmber),
+            RegulatorKnobSpec("VOL", (p.ampMasterVol / 1.3f).coerceIn(0f, 1f), SignalEmerald),
+          ),
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+    }
+
+    ModuleType.CLASS_D_AMP -> {
+      val p = module.params
+      KnobBankFaceplate(
+        knobs =
+          listOf(
+            RegulatorKnobSpec("BASS", ((p.ampBassDb + 16f) / 32f).coerceIn(0f, 1f), accent),
+            RegulatorKnobSpec("TREB", ((p.ampTrebleDb + 16f) / 32f).coerceIn(0f, 1f), PhosphorCyan),
+            RegulatorKnobSpec("PWR", (p.ampMasterVol / 1.4f).coerceIn(0f, 1f), SignalEmerald),
+          ),
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+    }
+
+    ModuleType.FUZZ_AMP -> {
+      val p = module.params
+      KnobBankFaceplate(
+        knobs =
+          listOf(
+            RegulatorKnobSpec("DRV", ((p.driveGain - 0.8f) / 9.2f).coerceIn(0f, 1f), SignalMagenta),
+            RegulatorKnobSpec("BITE", p.fuzzBite.coerceIn(0f, 1f), SignalAmber),
+            RegulatorKnobSpec("VOL", (p.ampMasterVol / 1.2f).coerceIn(0f, 1f), accent),
+          ),
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+    }
+
+    ModuleType.BRIDGE_AMP -> {
+      val p = module.params
+      KnobBankFaceplate(
+        knobs =
+          listOf(
+            RegulatorKnobSpec("BTL", ((p.preampGain - 0.5f) / 7.5f).coerceIn(0f, 1f), accent),
+            RegulatorKnobSpec("BASS", ((p.ampBassDb + 16f) / 32f).coerceIn(0f, 1f), PhosphorCyan),
+            RegulatorKnobSpec("VOL", (p.ampMasterVol / 1.3f).coerceIn(0f, 1f), SignalEmerald),
+          ),
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+    }
+
+    ModuleType.CUSTOM_AMP -> {
+      val p = module.params
+      KnobBankFaceplate(
+        knobs =
+          listOf(
+            RegulatorKnobSpec("PIT", ((p.ampPitchSemitones + 12f) / 24f).coerceIn(0f, 1f), SignalAmber),
+            RegulatorKnobSpec("DRV", ((p.driveGain - 0.3f) / 4.2f).coerceIn(0f, 1f), accent),
+            RegulatorKnobSpec("OUT", (p.ampMasterVol / 1.4f).coerceIn(0f, 1f), SignalEmerald),
+          ),
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+    }
+
+    ModuleType.POTENTIOMETER ->
+      KnobBankFaceplate(
+        knobs =
+          listOf(
+            RegulatorKnobSpec("1", 0f, Color(0xFF64748B), showDial = false),
+            RegulatorKnobSpec("WIPER ${(module.params.potPosition * 100).toInt()}%", module.params.potPosition.coerceIn(0f, 1f), accent),
+            RegulatorKnobSpec("3", 0f, Color(0xFF64748B), showDial = false),
+          ),
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+
+    ModuleType.VOLUME_CONTROL -> {
+      val p = module.params
+      KnobBankFaceplate(
+        knobs =
+          listOf(
+            RegulatorKnobSpec(
+              label = if (p.volumeMuted) "MUTED" else "STR ${(p.volumeGain * 100).toInt()}%",
+              norm = if (p.volumeMuted) 0f else (p.volumeGain / 2.0f).coerceIn(0f, 1f),
+              color = if (p.volumeMuted) SignalMagenta else accent,
+            ),
+          ),
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+    }
+
+    ModuleType.REVERB -> {
+      val p = module.params
+      KnobBankFaceplate(
+        knobs =
+          listOf(
+            RegulatorKnobSpec("SIZE", p.reverbSize.coerceIn(0f, 1f), accent),
+            RegulatorKnobSpec("DAMP", p.reverbDamping.coerceIn(0f, 1f), PhosphorCyan),
+            RegulatorKnobSpec("MIX", p.reverbMix.coerceIn(0f, 1f), SignalAmber),
+          ),
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+    }
+
     ModuleType.WOOFER ->
       WooferVisualCanvas(
         moduleId = module.id,
@@ -381,15 +517,23 @@ private fun VisualizerModuleCanvas(
   val sens = module.params.visualizerSensitivity.coerceIn(0.4f, 3.0f)
   val level = ((rms * 1.15f + peak * 0.45f) * sens).coerceIn(0f, 1.3f)
 
+  val ledCount = module.params.visualizerLedCount.coerceIn(3, 30)
+
   Box(
     modifier = modifier.neuInset(cornerRadius = 10.dp, fillColor = Color(0xFF0E141E)),
   ) {
     Canvas(modifier = Modifier.fillMaxSize()) {
       when (module.params.visualizerStyle) {
         VisualizerStyle.LED_5_VERT ->
-          draw5LedVerticalTower(level = level, beat = beat)
+          draw5LedVerticalTower(level = level, beat = beat, count = ledCount)
         VisualizerStyle.LED_HORIZ ->
-          drawHorizontalLedMeter(level = level, beat = beat, peakHold = module.params.visualizerPeakHold, peak = (peak * sens).coerceIn(0f, 1f))
+          drawHorizontalLedMeter(
+            level = level,
+            beat = beat,
+            peakHold = module.params.visualizerPeakHold,
+            peak = (peak * sens).coerceIn(0f, 1f),
+            count = ledCount,
+          )
         VisualizerStyle.SPECTRUM_BARS ->
           drawBeatSpectrumBars(level = level, beat = beat, wave = wave)
         VisualizerStyle.BEAT_RING ->
@@ -401,6 +545,245 @@ private fun VisualizerModuleCanvas(
   }
 }
 
+private data class RegulatorKnobSpec(
+  val label: String,
+  val norm: Float,
+  val color: Color,
+  val showDial: Boolean = true,
+)
+
+@Composable
+private fun KnobBankFaceplate(
+  knobs: List<RegulatorKnobSpec>,
+  accent: Color,
+  modifier: Modifier = Modifier,
+) {
+  Box(
+    modifier =
+      modifier
+        .neuInset(cornerRadius = 10.dp, fillColor = Color(0xFF141B26))
+        .border(0.8.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(10.dp)),
+  ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      val slotCount = knobs.size.coerceAtLeast(1)
+      val slotW = size.width / slotCount
+      val knobR = minOf(slotW * 0.34f, size.height * 0.29f).coerceIn(8f, 18f)
+      val cy = size.height * 0.43f
+
+      knobs.forEachIndexed { idx, spec ->
+        val cx = slotW * (idx + 0.5f)
+        if (spec.showDial) {
+          drawRotaryRegulatorKnob(
+            cx = cx,
+            cy = cy,
+            radius = knobR,
+            norm = spec.norm,
+            color = spec.color,
+          )
+        } else {
+          drawCircle(
+            color = Color(0xFF334155),
+            radius = knobR * 0.42f,
+            center = Offset(cx, cy),
+          )
+          drawCircle(
+            color = spec.color,
+            radius = knobR * 0.24f,
+            center = Offset(cx, cy),
+          )
+        }
+      }
+    }
+    Row(
+      horizontalArrangement = Arrangement.SpaceEvenly,
+      verticalAlignment = Alignment.Bottom,
+      modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 3.dp),
+    ) {
+      knobs.forEach { spec ->
+        Text(
+          text = spec.label,
+          style = MaterialTheme.typography.labelSmall.copy(fontSize = 7.5.sp, fontWeight = FontWeight.Bold),
+          color = Color(0xFFCBD5E1),
+          maxLines = 1,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun AudioOutDefaultVisualizerCanvas(
+  module: SynthModule,
+  telemetryFlow: StateFlow<AudioTelemetry>,
+  accent: Color,
+  modifier: Modifier = Modifier,
+) {
+  val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+  val rms = telemetry.moduleLevels[module.id] ?: 0f
+  val peak = telemetry.modulePeaks[module.id] ?: 0f
+  val beat = telemetry.beatPulse
+  val wave = telemetry.moduleWaveforms[module.id] ?: telemetry.waveform
+  val level = (rms * 1.25f + peak * 0.45f).coerceIn(0f, 1.3f)
+  val p = module.params
+
+  Box(
+    modifier =
+      modifier
+        .neuInset(cornerRadius = 10.dp, fillColor = Color(0xFF0E141E))
+        .border(0.8.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(10.dp)),
+  ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      val dividerX = size.width * 0.66f
+      // Left zone: Waveform scope + bottom 10-LED reactive meter
+      val scopeH = size.height * 0.60f
+      val midY = scopeH * 0.5f + 2f
+      drawLine(Color(0xFF1E293B), Offset(6f, midY), Offset(dividerX - 4f, midY), strokeWidth = 1f)
+
+      if (!p.muted) {
+        val traceColor = beatSpectrumColor(level.coerceIn(0f, 1f), beat)
+        val path = Path()
+        val w = (dividerX - 12f).coerceAtLeast(10f)
+        val amp = scopeH * 0.40f
+        for (i in wave.indices) {
+          val x = 6f + (i / (wave.lastIndex.coerceAtLeast(1)).toFloat()) * w
+          val y = midY - wave[i].coerceIn(-1f, 1f) * amp
+          if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, traceColor, style = Stroke(width = 2.0f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+      }
+
+      // Bottom horizontal LED bar under waveform
+      val barCount = 10
+      val barPadX = 6f
+      val barGap = 2.2f
+      val barW = ((dividerX - 6f - barPadX) - barGap * (barCount - 1)) / barCount
+      val barH = size.height * 0.19f
+      val barY = size.height - barH - 6f
+      val lit = if (p.muted) 0 else (level * barCount * 1.15f + beat * 0.7f).toInt().coerceIn(0, barCount)
+      for (i in 0 until barCount) {
+        val bx = barPadX + i * (barW + barGap)
+        val frac = i / (barCount - 1f)
+        val c = beatSpectrumColor(maxOf(frac, beat * 0.85f), beat)
+        drawRoundRect(
+          color = if (i < lit) c else Color(0xFF1E293B),
+          topLeft = Offset(bx, barY),
+          size = Size(barW, barH),
+          cornerRadius = CornerRadius(2.5f, 2.5f),
+        )
+      }
+
+      // Vertical divider before mini Vol/Rev dials
+      drawLine(Color(0xFF1E293B), Offset(dividerX, 6f), Offset(dividerX, size.height - 6f), strokeWidth = 1f)
+
+      // Right zone: Rotating Master Vol & Reverb mini knobs
+      val rightW = size.width - dividerX
+      val knobR = minOf(rightW * 0.24f, size.height * 0.22f).coerceIn(7f, 13f)
+      val knobY = size.height * 0.36f
+      val cxVol = dividerX + rightW * 0.28f
+      val cxRev = dividerX + rightW * 0.72f
+      drawRotaryRegulatorKnob(
+        cx = cxVol,
+        cy = knobY,
+        radius = knobR,
+        norm = if (p.muted) 0f else (p.masterGain / 1.25f).coerceIn(0f, 1f),
+        color = if (p.muted) SignalMagenta else SignalEmerald,
+      )
+      drawRotaryRegulatorKnob(
+        cx = cxRev,
+        cy = knobY,
+        radius = knobR,
+        norm = p.reverbMix.coerceIn(0f, 1f),
+        color = Color(0xFF818CF8),
+      )
+    }
+
+    Row(
+      horizontalArrangement = Arrangement.SpaceEvenly,
+      verticalAlignment = Alignment.Bottom,
+      modifier =
+        Modifier
+          .align(Alignment.BottomEnd)
+          .fillMaxWidth(0.34f)
+          .padding(bottom = 5.dp),
+    ) {
+      Text(
+        text = if (p.muted) "MUTE" else "VOL",
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 7.5.sp, fontWeight = FontWeight.Bold),
+        color = if (p.muted) SignalMagenta else Color(0xFFCBD5E1),
+      )
+      Text(
+        text = "REV",
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 7.5.sp, fontWeight = FontWeight.Bold),
+        color = Color(0xFFCBD5E1),
+      )
+    }
+  }
+}
+
+private fun DrawScope.drawRotaryRegulatorKnob(
+  cx: Float,
+  cy: Float,
+  radius: Float,
+  norm: Float,
+  color: Color,
+) {
+  val safeNorm = norm.coerceIn(0f, 1f)
+  val arcR = radius * 1.18f
+
+  // Track arc (-225°..+45° clockwise = startAngle 135f, sweep 270f)
+  drawArc(
+    color = Color(0xFF283548),
+    startAngle = 135f,
+    sweepAngle = 270f,
+    useCenter = false,
+    topLeft = Offset(cx - arcR, cy - arcR),
+    size = Size(arcR * 2f, arcR * 2f),
+    style = Stroke(width = (radius * 0.20f).coerceAtLeast(2f), cap = StrokeCap.Round),
+  )
+
+  if (safeNorm > 0.01f) {
+    drawArc(
+      color = color,
+      startAngle = 135f,
+      sweepAngle = 270f * safeNorm,
+      useCenter = false,
+      topLeft = Offset(cx - arcR, cy - arcR),
+      size = Size(arcR * 2f, arcR * 2f),
+      style = Stroke(width = (radius * 0.22f).coerceAtLeast(2.2f), cap = StrokeCap.Round),
+    )
+  }
+
+  // Metallic dark brushed knob body
+  drawCircle(
+    brush =
+      Brush.radialGradient(
+        colors = listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF0B1120)),
+        center = Offset(cx - radius * 0.28f, cy - radius * 0.28f),
+        radius = radius * 1.1f,
+      ),
+    radius = radius * 0.90f,
+    center = Offset(cx, cy),
+  )
+  drawCircle(
+    color = Color.White.copy(alpha = 0.16f),
+    radius = radius * 0.90f,
+    center = Offset(cx, cy),
+    style = Stroke(width = 1.1f),
+  )
+
+  // Rotating indicator notch mapped to 135° .. 405°
+  val angleRad = ((135f + 270f * safeNorm) * PI / 180.0).toFloat()
+  val startR = radius * 0.22f
+  val endR = radius * 0.80f
+  drawLine(
+    color = Color.White,
+    start = Offset(cx + cos(angleRad) * startR, cy + sin(angleRad) * startR),
+    end = Offset(cx + cos(angleRad) * endR, cy + sin(angleRad) * endR),
+    strokeWidth = (radius * 0.18f).coerceAtLeast(2f),
+    cap = StrokeCap.Round,
+  )
+}
+
 /**
  * 5-LED vertical tower modeled after:
  * 0
@@ -410,83 +793,87 @@ private fun VisualizerModuleCanvas(
  * 1
  * Bottom LEDs light first; as beat peaks grow, upper LEDs ignite & the stack shifts Emerald/Cyan -> Amber -> Crimson/Magenta!
  */
-private fun DrawScope.draw5LedVerticalTower(level: Float, beat: Float) {
-  val count = 5
-  val litCount = (level * count * 1.15f + beat * 0.6f).toInt().coerceIn(0, count)
-  val padY = 8f
+private fun DrawScope.draw5LedVerticalTower(
+  level: Float,
+  beat: Float,
+  count: Int = 5,
+) {
+  val safeCount = count.coerceIn(3, 30)
+  val litCount = (level * safeCount * 1.15f + beat * 0.6f).toInt().coerceIn(0, safeCount)
+  val padY = if (safeCount > 14) 5f else 8f
   val availH = size.height - padY * 2f
-  val stepH = availH / count
-  val barW = size.width * 0.46f
-  val barH = stepH * 0.66f
-  val barX = size.width * 0.20f
+  val stepH = availH / safeCount
+  val barW = size.width * 0.48f
+  val barH = (stepH * 0.68f).coerceAtLeast(2.2f)
+  val barX = size.width * 0.18f
+  val highHeat = (litCount >= (safeCount * 0.75f).toInt().coerceAtLeast(1) || beat > 0.45f)
 
-  // Dynamic peak-driven color shift: shifts entire lit bank hotter when beats drive high
-  val highHeat = (litCount >= 4 || beat > 0.45f)
   val activeTint: (Int) -> Color = { bottomIdx ->
+    val frac = bottomIdx / (safeCount - 1f).coerceAtLeast(1f)
     when {
-      litCount == 5 || beat > 0.72f ->
-        if (bottomIdx >= 3) Color(0xFFFF1744) else if (bottomIdx >= 2) Color(0xFFFF6D00) else Color(0xFFF59E0B)
+      litCount >= safeCount || beat > 0.72f ->
+        if (frac >= 0.65f) Color(0xFFFF1744) else if (frac >= 0.35f) Color(0xFFFF6D00) else Color(0xFFF59E0B)
       highHeat ->
-        when (bottomIdx) {
-          0, 1 -> Color(0xFF00E5FF)
-          2 -> Color(0xFFFBBF24)
+        when {
+          frac < 0.4f -> Color(0xFF00E5FF)
+          frac < 0.72f -> Color(0xFFFBBF24)
           else -> Color(0xFFFF3D71)
         }
       else ->
-        when (bottomIdx) {
-          0, 1 -> Color(0xFF10B981)
-          2 -> Color(0xFF22D3EE)
-          3 -> Color(0xFFF59E0B)
+        when {
+          frac < 0.4f -> Color(0xFF10B981)
+          frac < 0.65f -> Color(0xFF22D3EE)
+          frac < 0.85f -> Color(0xFFF59E0B)
           else -> Color(0xFFEF4444)
         }
     }
   }
 
-  for (topIdx in 0 until count) {
-    val bottomIdx = (count - 1) - topIdx
+  for (topIdx in 0 until safeCount) {
+    val bottomIdx = (safeCount - 1) - topIdx
     val isLit = bottomIdx < litCount
     val y = padY + topIdx * stepH + (stepH - barH) * 0.5f
     val ledColor = activeTint(bottomIdx)
 
     if (isLit) {
       drawRoundRect(
-        color = ledColor.copy(alpha = 0.28f),
-        topLeft = Offset(barX - 4f, y - 3f),
-        size = Size(barW + 8f, barH + 6f),
-        cornerRadius = CornerRadius(barH * 0.6f, barH * 0.6f),
+        color = ledColor.copy(alpha = 0.26f),
+        topLeft = Offset(barX - 3f, y - 1.5f),
+        size = Size(barW + 6f, barH + 3f),
+        cornerRadius = CornerRadius(barH * 0.55f, barH * 0.55f),
       )
       drawRoundRect(
         color = ledColor,
         topLeft = Offset(barX, y),
         size = Size(barW, barH),
-        cornerRadius = CornerRadius(barH * 0.5f, barH * 0.5f),
+        cornerRadius = CornerRadius(barH * 0.48f, barH * 0.48f),
       )
-      // Specular glass highlight
-      drawRoundRect(
-        color = Color.White.copy(alpha = 0.45f),
-        topLeft = Offset(barX + 4f, y + 2f),
-        size = Size(barW - 8f, barH * 0.28f),
-        cornerRadius = CornerRadius(barH * 0.2f, barH * 0.2f),
-      )
+      if (barH >= 5f) {
+        drawRoundRect(
+          color = Color.White.copy(alpha = 0.40f),
+          topLeft = Offset(barX + 4f, y + 1.5f),
+          size = Size(barW - 8f, barH * 0.25f),
+          cornerRadius = CornerRadius(barH * 0.2f, barH * 0.2f),
+        )
+      }
     } else {
       drawRoundRect(
         color = Color(0xFF1E293B),
         topLeft = Offset(barX, y),
         size = Size(barW, barH),
-        cornerRadius = CornerRadius(barH * 0.5f, barH * 0.5f),
+        cornerRadius = CornerRadius(barH * 0.48f, barH * 0.48f),
       )
     }
 
-    // Crisp binary/digit indicator pip on right bezel ("1" bar vs "0" ring, matching 0/0/0/1/1 tower)
     val indCx = size.width * 0.80f
     val indCy = y + barH * 0.5f
-    val r = barH * 0.34f
+    val r = (barH * 0.36f).coerceIn(1.3f, 6f)
     if (isLit) {
       drawLine(
         color = ledColor,
         start = Offset(indCx, indCy - r),
         end = Offset(indCx, indCy + r),
-        strokeWidth = 2.6f,
+        strokeWidth = if (safeCount > 15) 1.6f else 2.6f,
         cap = StrokeCap.Round,
       )
     } else {
@@ -494,7 +881,7 @@ private fun DrawScope.draw5LedVerticalTower(level: Float, beat: Float) {
         color = Color(0xFF475569),
         radius = r * 0.88f,
         center = Offset(indCx, indCy),
-        style = Stroke(width = 1.8f),
+        style = Stroke(width = if (safeCount > 15) 1.1f else 1.8f),
       )
     }
   }
@@ -505,40 +892,46 @@ private fun DrawScope.drawHorizontalLedMeter(
   beat: Float,
   peakHold: Boolean,
   peak: Float,
+  count: Int = 10,
 ) {
-  val count = 10
-  val lit = (level * count * 1.15f + beat * 0.8f).toInt().coerceIn(0, count)
-  val peakIdx = ((peak * count).toInt() - 1).coerceIn(0, count - 1)
-  val padX = 10f
-  val gap = 4f
-  val segW = ((size.width - padX * 2f) - gap * (count - 1)) / count
-  val segH = size.height * 0.46f
+  val safeCount = count.coerceIn(3, 30)
+  val lit = (level * safeCount * 1.15f + beat * 0.8f).toInt().coerceIn(0, safeCount)
+  val peakIdx = ((peak * safeCount).toInt() - 1).coerceIn(0, safeCount - 1)
+  val padX = if (safeCount > 18) 6f else 10f
+  val gap = when {
+    safeCount > 20 -> 1.8f
+    safeCount > 12 -> 2.8f
+    else -> 4f
+  }
+  val segW = (((size.width - padX * 2f) - gap * (safeCount - 1)) / safeCount).coerceAtLeast(2f)
+  val segH = size.height * 0.48f
   val y = (size.height - segH) * 0.5f
+  val radiusPx = if (segW < 5f) 1.5f else 3f
 
-  for (i in 0 until count) {
+  for (i in 0 until safeCount) {
     val x = padX + i * (segW + gap)
-    val frac = i / (count - 1f)
+    val frac = i / (safeCount - 1f).coerceAtLeast(1f)
     val c = beatSpectrumColor(maxOf(frac, beat * 0.85f), beat)
     val isLit = i < lit || (peakHold && peak > 0.08f && i == peakIdx)
     if (isLit) {
       drawRoundRect(
         color = c.copy(alpha = 0.25f),
-        topLeft = Offset(x - 2f, y - 3f),
-        size = Size(segW + 4f, segH + 6f),
-        cornerRadius = CornerRadius(4f, 4f),
+        topLeft = Offset(x - 1.5f, y - 3f),
+        size = Size(segW + 3f, segH + 6f),
+        cornerRadius = CornerRadius(radiusPx + 1f, radiusPx + 1f),
       )
       drawRoundRect(
         color = c,
         topLeft = Offset(x, y),
         size = Size(segW, segH),
-        cornerRadius = CornerRadius(3f, 3f),
+        cornerRadius = CornerRadius(radiusPx, radiusPx),
       )
     } else {
       drawRoundRect(
         color = Color(0xFF1E293B),
         topLeft = Offset(x, y),
         size = Size(segW, segH),
-        cornerRadius = CornerRadius(3f, 3f),
+        cornerRadius = CornerRadius(radiusPx, radiusPx),
       )
     }
   }

@@ -193,6 +193,7 @@ fun SaveCircuitDialog(
 fun UnsavedChangesWarningDialog(
   circuitName: String,
   actionLabel: String,
+  clearActionText: String = "Clear & Open New",
   onSaveAndContinue: () -> Unit,
   onDiscardAndContinue: () -> Unit,
   onCancel: () -> Unit,
@@ -213,35 +214,38 @@ fun UnsavedChangesWarningDialog(
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-          text = "Your existing work in \"$circuitName\" has unsaved edits and will be lost if you $actionLabel. Save your circuit before continuing?",
+          text = "Your existing work in \"$circuitName\" has unsaved edits. What would you like to do before you $actionLabel?",
           color = InkSecondary,
           style = MaterialTheme.typography.bodyMedium,
         )
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Column(
+          verticalArrangement = Arrangement.spacedBy(8.dp),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Button(
-            onClick = onDiscardAndContinue,
-            colors = ButtonDefaults.buttonColors(containerColor = SignalMagenta.copy(alpha = 0.14f), contentColor = SignalMagenta),
-            modifier = Modifier.weight(1f).testTag("unsaved_discard_button"),
-          ) {
-            Text("Discard", maxLines = 1)
-          }
-          Button(
             onClick = onSaveAndContinue,
             colors = ButtonDefaults.buttonColors(containerColor = PhosphorCyan, contentColor = Color.White),
-            modifier = Modifier.weight(1.3f).testTag("unsaved_save_continue_button"),
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("unsaved_save_continue_button"),
           ) {
-            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Save First", maxLines = 1)
+            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Save", maxLines = 1)
+          }
+          Button(
+            onClick = onDiscardAndContinue,
+            colors = ButtonDefaults.buttonColors(containerColor = SignalMagenta.copy(alpha = 0.14f), contentColor = SignalMagenta),
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("unsaved_discard_button"),
+          ) {
+            Text(clearActionText, maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
         }
       }
     },
     confirmButton = {
-      TextButton(onClick = onCancel, modifier = Modifier.testTag("unsaved_cancel_button")) {
+      TextButton(
+        onClick = onCancel,
+        modifier = Modifier.height(48.dp).testTag("unsaved_cancel_button"),
+      ) {
         Text("Cancel", color = InkSecondary)
       }
     },
@@ -560,12 +564,14 @@ private val makerStagePalette =
     ModuleType.CLASS_D_AMP,
     ModuleType.FUZZ_AMP,
     ModuleType.DIODE_CLIPPER,
+    ModuleType.VOLUME_CONTROL,
     ModuleType.PITCH_SHIFTER,
     ModuleType.BASS,
     ModuleType.TREBLE,
     ModuleType.FILTER,
     ModuleType.TRANSFORMER,
     ModuleType.SPEAKER_CAB,
+    ModuleType.REVERB,
     ModuleType.DELAY,
   )
 

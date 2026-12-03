@@ -30,8 +30,23 @@ object CircuitGeometry {
     when (module.type) {
       ModuleType.WOOFER -> 102f
       ModuleType.SUBWOOFER -> 122f
+      ModuleType.AUDIO_OUT -> 78f
+      ModuleType.AMPLIFIER_MACHINE -> 64f
+      ModuleType.CLASS_A_AMP,
+      ModuleType.CLASS_D_AMP,
+      ModuleType.FUZZ_AMP,
+      ModuleType.BRIDGE_AMP,
+      ModuleType.CUSTOM_AMP -> 58f
+      ModuleType.POTENTIOMETER,
+      ModuleType.VOLUME_CONTROL,
+      ModuleType.REVERB -> 54f
       ModuleType.VISUALIZER ->
-        if (module.params.visualizerStyle == VisualizerStyle.LED_5_VERT) 118f else 68f
+        if (module.params.visualizerStyle == VisualizerStyle.LED_5_VERT) {
+          val count = module.params.visualizerLedCount.coerceIn(3, 30)
+          (88f + (count - 5).coerceAtLeast(0) * 5.0f).coerceAtMost(218f)
+        } else {
+          68f
+        }
       ModuleType.LED_DIODE, ModuleType.SWITCH_SPDT -> 32f
       else -> 0f
     }
@@ -135,6 +150,8 @@ object CircuitGeometry {
       ModuleType.TREBLE -> SignalBlue
       ModuleType.MIXER -> Color(0xFF0891B2)
       ModuleType.DELAY -> Color(0xFF6D28D9)
+      ModuleType.REVERB -> Color(0xFF6366F1)
+      ModuleType.VOLUME_CONTROL -> Color(0xFF0284C7)
       ModuleType.BITCRUSHER -> Color(0xFFE11D48)
       ModuleType.NOISE_GATE -> Color(0xFF475569)
     }
@@ -176,9 +193,9 @@ object CircuitGeometry {
         ModuleType.RESISTOR, ModuleType.BASS -> Color(0xFFFBF0E8)
         ModuleType.CAPACITOR_NP, ModuleType.TREBLE, ModuleType.TRANSFORMER -> Color(0xFFEAF1FA)
         ModuleType.CAPACITOR_POL, ModuleType.DIODE_CLIPPER -> Color(0xFFFCF2E4)
-        ModuleType.INDUCTOR, ModuleType.NPN_TRANSISTOR, ModuleType.FILTER, ModuleType.DELAY -> Color(0xFFF1ECF9)
+        ModuleType.INDUCTOR, ModuleType.NPN_TRANSISTOR, ModuleType.FILTER, ModuleType.DELAY, ModuleType.REVERB -> Color(0xFFF1ECF9)
         ModuleType.SPEAKER_CAB -> Color(0xFFECEEFB)
-        ModuleType.MIXER -> Color(0xFFE8F4F6)
+        ModuleType.MIXER, ModuleType.VOLUME_CONTROL -> Color(0xFFE8F4F6)
       }
     return if (selected) blendHighlight(base) else base
   }
@@ -210,7 +227,12 @@ fun formatModuleSummary(module: SynthModule): String {
       } else {
         "${p.inputSource.label} • ${(p.inputGain * 100).toInt()}%"
       }
-    ModuleType.AUDIO_OUT -> if (p.muted) "MUTED" else "VOL ${(p.masterGain * 100).toInt()}%"
+    ModuleType.AUDIO_OUT ->
+      when {
+        p.muted -> "MUTED"
+        p.reverbMix > 0.02f -> "VOL ${(p.masterGain * 100).toInt()}% • REV ${(p.reverbMix * 100).toInt()}%"
+        else -> "VOL ${(p.masterGain * 100).toInt()}%"
+      }
     ModuleType.AMPLIFIER_MACHINE -> {
       val st = p.ampPitchSemitones.roundToInt()
       val pitchStr = if (st > 0) "+${st}st" else "${st}st"
@@ -232,7 +254,8 @@ fun formatModuleSummary(module: SynthModule): String {
     }
     ModuleType.WOOFER -> "${p.wooferInches}\" Driver • Res ${p.cabResonanceHz.toInt()}Hz"
     ModuleType.SUBWOOFER -> "${p.wooferInches}\" Sub • ${p.subTuningHz.toInt()}Hz +${p.ampBassDb.toInt()}dB"
-    ModuleType.VISUALIZER -> "${p.visualizerStyle.label} • ${"%.1f".format(p.visualizerSensitivity)}x"
+    ModuleType.VISUALIZER ->
+      "${p.visualizerStyle.label} (${p.visualizerLedCount.coerceIn(3, 30)}L) • ${"%.1f".format(p.visualizerSensitivity)}x"
     ModuleType.SIGNAL_SPLITTER ->
       when (p.splitterMode) {
         SplitterMode.PARALLEL -> "1→2 • ${(p.splitGain1 * 100).toInt()}% / ${(p.splitGain2 * 100).toInt()}%"
@@ -250,7 +273,7 @@ fun formatModuleSummary(module: SynthModule): String {
     ModuleType.ENVELOPE ->
       "A:${(p.attackSec * 1000).toInt()} D:${(p.decaySec * 1000).toInt()}ms"
     ModuleType.PREAMP -> "Gain ${"%.1f".format(p.preampGain)}x • Warm ${(p.preampWarmth * 100).toInt()}%"
-    ModuleType.POTENTIOMETER -> "${(p.potPosition * 100).toInt()}% Taper"
+    ModuleType.POTENTIOMETER -> "3-Pin • ${(p.potPosition * 100).toInt()}% Taper"
     ModuleType.RESISTOR -> formatOhms(p.resistanceOhms)
     ModuleType.CAPACITOR_NP ->
       "${formatCapacitance(p.capacitanceUf)} • ${if (p.capMode == PassiveFilterMode.SERIES_HPF) "HPF" else "LPF"}"
@@ -271,6 +294,9 @@ fun formatModuleSummary(module: SynthModule): String {
     ModuleType.TREBLE -> "${if (p.eqGainDb >= 0) "+" else ""}${"%.1f".format(p.eqGainDb)} dB @ ${"%.1f".format(p.eqFreqHz / 1000f)}k"
     ModuleType.MIXER -> "${p.mixerChannels}ch Mix • ${(p.ampMasterVol * 100).toInt()}%"
     ModuleType.DELAY -> "${p.delayMs.toInt()}ms • FB ${(p.delayFeedback * 100).toInt()}%"
+    ModuleType.REVERB -> "Size ${(p.reverbSize * 100).toInt()}% • Mix ${(p.reverbMix * 100).toInt()}%"
+    ModuleType.VOLUME_CONTROL ->
+      if (p.volumeMuted) "IN → [MUTE] → OUT" else "IN → [${(p.volumeGain * 100).toInt()}%] → OUT"
     ModuleType.BITCRUSHER -> "${p.bitDepth}-bit • ${44 / p.downsampleFactor.coerceAtLeast(1)}kHz"
     ModuleType.NOISE_GATE -> "Thresh ${(p.gateThreshold * 100).toInt()}%"
   }

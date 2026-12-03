@@ -80,11 +80,80 @@ internal class ResistorDsp {
 }
 
 internal class PotentiometerDsp {
-  fun process(params: ModuleParams, input: Float): Float {
+  fun process(params: ModuleParams, input: Float, refInput: Float = 0f): Float {
     val pos = params.potPosition.coerceIn(0f, 1f)
-    val taper = pos * pos * 1.4f
-    return input * taper
+    val taper = pos * pos
+    return (refInput + (input - refInput) * taper).coerceIn(-1.6f, 1.6f)
   }
+}
+
+internal class VolumeControlDsp {
+  fun process(params: ModuleParams, input: Float, cv: Float = 0f): Float {
+    if (params.volumeMuted) return 0f
+    val cvScale = (1f + cv * 0.5f).coerceIn(0f, 2f)
+    return (input * params.volumeGain.coerceIn(0f, 2.0f) * cvScale).coerceIn(-1.8f, 1.8f)
+  }
+}
+
+internal class ReverbDsp(sampleRate: Float) {
+  private val scale = (sampleRate / 44100f).coerceIn(0.5f, 2.5f)
+  private val combLengths = intArrayOf(
+    (1116 * scale).toInt().coerceAtLeast(64),
+    (1277 * scale).toInt().coerceAtLeast(64),
+    (1422 * scale).toInt().coerceAtLeast(64),
+    (1556 * scale).toInt().coerceAtLeast(64),
+  )
+  private val combBuffers = Array(4) { i -> FloatArray(combLengths[i]) }
+  private val combIdx = IntArray(4)
+  private val combLp = FloatArray(4)
+
+  private val apLengths = intArrayOf(
+    (225 * scale).toInt().coerceAtLeast(32),
+    (556 * scale).toInt().coerceAtLeast(32),
+  )
+  private val apBuffers = Array(2) { i -> FloatArray(apLengths[i]) }
+  private val apIdx = IntArray(2)
+
+  fun process(input: Float, size: Float, damping: Float, mix: Float): Float {
+    val clampedMix = mix.coerceIn(0f, 1f)
+    if (clampedMix <= 0.002f) return input
+
+    val feedback = 0.62f + size.coerceIn(0f, 1f) * 0.30f
+    val damp = damping.coerceIn(0.05f, 0.92f)
+    val safeIn = if (input.isFinite()) input else 0f
+
+    var combSum = 0f
+    for (c in 0 until 4) {
+      val buf = combBuffers[c]
+      val idx = combIdx[c]
+      val y = buf[idx]
+      val lp = y * (1f - damp) + combLp[c] * damp
+      combLp[c] = if (lp.isFinite()) lp else 0f
+      buf[idx] = tanh((safeIn * 0.35f + combLp[c] * feedback).toDouble()).toFloat()
+      var nextIdx = idx + 1
+      if (nextIdx >= buf.size) nextIdx = 0
+      combIdx[c] = nextIdx
+      combSum += y
+    }
+
+    var wet = combSum * 0.32f
+    for (a in 0 until 2) {
+      val buf = apBuffers[a]
+      val idx = apIdx[a]
+      val bufOut = buf[idx]
+      val v = tanh((wet + bufOut * 0.5f).toDouble()).toFloat()
+      buf[idx] = v
+      wet = bufOut - v * 0.5f
+      var nextIdx = idx + 1
+      if (nextIdx >= buf.size) nextIdx = 0
+      apIdx[a] = nextIdx
+    }
+
+    return (safeIn * (1f - clampedMix) + wet * clampedMix * 1.35f).coerceIn(-1.6f, 1.6f)
+  }
+
+  fun process(params: ModuleParams, input: Float): Float =
+    process(input, params.reverbSize, params.reverbDamping, params.reverbMix)
 }
 
 internal class CapacitorDsp(private val sampleRate: Float, private val polarized: Boolean) {
@@ -515,6 +584,7 @@ internal class AmplifierMachineDsp(sampleRate: Float) {
   private val midEq = BiquadDsp(sampleRate)
   private val trebleEq = BiquadDsp(sampleRate)
   private val subLpf = BiquadDsp(sampleRate)
+  private val reverb = ReverbDsp(sampleRate)
 
   data class AmpOutputs(
     val mainOut: Float,
@@ -558,7 +628,13 @@ internal class AmplifierMachineDsp(sampleRate: Float) {
     val eqOut = trebleEq.processSample(midEq.processSample(bassEq.processSample(pitched)))
     val satBias = if (params.ampVoicing == AmpVoicing.TUBE) 0.12 else 0.0
     val driven = (tanh((eqOut * params.driveGain.coerceIn(0.3f, 5f) + satBias)) - tanh(satBias)).toFloat()
-    val mainOut = (driven * params.ampMasterVol).coerceIn(-1.4f, 1.4f)
+    val reverbed =
+      if (params.reverbMix > 0.005f) {
+        reverb.process(driven, params.reverbSize, params.reverbDamping, params.reverbMix)
+      } else {
+        driven
+      }
+    val mainOut = (reverbed * params.ampMasterVol).coerceIn(-1.4f, 1.4f)
     val subOut = (subLpf.processSample(driven) * params.ampMasterVol * 1.15f).coerceIn(-1.4f, 1.4f)
 
     return AmpOutputs(mainOut = mainOut, subOut = subOut, preOut = preMix)

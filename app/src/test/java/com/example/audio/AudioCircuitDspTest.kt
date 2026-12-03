@@ -470,4 +470,94 @@ class AudioCircuitDspTest {
       tempDir.deleteRecursively()
     }
   }
+
+  @Test
+  fun undoRedoRestoresModulesWiresAndParamsAndClearsOnNewBlank() {
+    val vm = CircuitViewModel()
+    assertFalse(vm.uiState.value.canUndo)
+    assertFalse(vm.uiState.value.canRedo)
+
+    val initialCount = vm.uiState.value.modules.size
+    vm.addModule(ModuleType.REVERB)
+    assertTrue(vm.uiState.value.canUndo)
+    assertFalse(vm.uiState.value.canRedo)
+    assertEquals(initialCount + 1, vm.uiState.value.modules.size)
+
+    val addedId = vm.uiState.value.selectedModuleId!!
+    vm.updateModuleParams(addedId) { it.copy(reverbMix = 0.72f, visualizerLedCount = 50) }
+    val updatedMod = vm.uiState.value.modules.first { it.id == addedId }
+    assertEquals(0.72f, updatedMod.params.reverbMix, 0.001f)
+    assertEquals(30, updatedMod.params.visualizerLedCount)
+
+    // Undo param edit -> restores default reverbMix
+    vm.undo()
+    assertTrue(vm.uiState.value.canRedo)
+    val revertedParamMod = vm.uiState.value.modules.first { it.id == addedId }
+    assertEquals(0.35f, revertedParamMod.params.reverbMix, 0.001f)
+
+    // Undo module add -> restores initial module count
+    vm.undo()
+    assertEquals(initialCount, vm.uiState.value.modules.size)
+    assertFalse(vm.uiState.value.canUndo)
+    assertTrue(vm.uiState.value.canRedo)
+
+    // Redo module add -> brings module back
+    vm.redo()
+    assertEquals(initialCount + 1, vm.uiState.value.modules.size)
+
+    // Wire removal + Undo
+    val firstWire = vm.uiState.value.wires.first()
+    val wireCount = vm.uiState.value.wires.size
+    vm.removeWire(firstWire.id)
+    assertEquals(wireCount - 1, vm.uiState.value.wires.size)
+    vm.undo()
+    assertEquals(wireCount, vm.uiState.value.wires.size)
+
+    // New blank clears undo/redo history
+    vm.newBlankCircuit()
+    assertFalse(vm.uiState.value.canUndo)
+    assertFalse(vm.uiState.value.canRedo)
+  }
+
+  @Test
+  fun threePinPotentiometerVolumeControlReverbAndVisualizerLedLimitsWork() {
+    val sr = 44100f
+
+    // 3-pin Potentiometer: 1 IN, 3 GND/REF, 2 WIPER
+    val potPorts = portsFor(ModuleType.POTENTIOMETER)
+    assertEquals(listOf("in", "ref", "out"), potPorts.map { it.id })
+    val pot = PotentiometerDsp()
+    assertEquals(0.20f, pot.process(ModuleParams(potPosition = 0.5f), input = 0.8f, refInput = 0.0f), 0.001f)
+    // Differential sweep between pin 1 (1.0f) and pin 3 (-0.4f) at 50% (taper 0.25)
+    assertEquals(-0.05f, pot.process(ModuleParams(potPosition = 0.5f), input = 1.0f, refInput = -0.4f), 0.001f)
+
+    // In [Strength/Vol] Out block
+    val vol = VolumeControlDsp()
+    assertEquals(0f, vol.process(ModuleParams(volumeGain = 1.5f, volumeMuted = true), 0.6f, 0f), 0.0001f)
+    assertEquals(0.9f, vol.process(ModuleParams(volumeGain = 1.5f, volumeMuted = false), 0.6f, 0f), 0.001f)
+
+    // Reverb DSP produces finite decaying tail after impulse
+    val reverb = ReverbDsp(sr)
+    assertEquals(0.5f, reverb.process(0.5f, size = 0.7f, damping = 0.4f, mix = 0f), 0.0001f)
+    var tailEnergy = 0f
+    for (i in 0 until 4500) {
+      val inp = if (i < 32) 0.9f else 0f
+      val out = reverb.process(inp, size = 0.8f, damping = 0.35f, mix = 0.65f)
+      assertTrue(out.isFinite())
+      if (i > 1200) tailEnergy += abs(out)
+    }
+    assertTrue("Reverb must generate audible reverb tail after input stops", tailEnergy > 5f)
+
+    // Visualizer LED count clamping (3..30)
+    val vm = CircuitViewModel()
+    vm.addVisualizerWithStyle(VisualizerStyle.LED_5_VERT)
+    val visId = vm.uiState.value.selectedModuleId!!
+    assertEquals(5, vm.uiState.value.modules.first { it.id == visId }.params.visualizerLedCount)
+    vm.updateModuleParams(visId) { it.copy(visualizerLedCount = 30) }
+    assertEquals(30, vm.uiState.value.modules.first { it.id == visId }.params.visualizerLedCount)
+    vm.updateModuleParams(visId) { it.copy(visualizerLedCount = 99) }
+    assertEquals(30, vm.uiState.value.modules.first { it.id == visId }.params.visualizerLedCount)
+    vm.updateModuleParams(visId) { it.copy(visualizerLedCount = 1) }
+    assertEquals(3, vm.uiState.value.modules.first { it.id == visId }.params.visualizerLedCount)
+  }
 }

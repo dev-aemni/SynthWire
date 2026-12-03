@@ -57,6 +57,8 @@ data class CircuitUiState(
   val showKeyboard: Boolean = false,
   val micPermissionGranted: Boolean = false,
   val decodingFile: Boolean = false,
+  val canUndo: Boolean = false,
+  val canRedo: Boolean = false,
   val statusHint: String? = null,
 )
 
@@ -75,12 +77,98 @@ class CircuitViewModel(
       }
   }
 
+  private data class CircuitSnapshot(
+    val modules: List<SynthModule>,
+    val wires: List<WireConnection>,
+    val activePresetName: String,
+  )
+
   private val engine = AudioCircuitEngine()
 
   private val _uiState = MutableStateFlow(CircuitUiState())
   val uiState: StateFlow<CircuitUiState> = _uiState.asStateFlow()
 
   val telemetry: StateFlow<AudioTelemetry> = engine.telemetry
+
+  private val undoStack = ArrayDeque<CircuitSnapshot>()
+  private val redoStack = ArrayDeque<CircuitSnapshot>()
+  private var lastContinuousTag = ""
+  private var lastContinuousMs = 0L
+
+  private fun clearHistory() {
+    undoStack.clear()
+    redoStack.clear()
+    lastContinuousTag = ""
+    lastContinuousMs = 0L
+  }
+
+  private fun pushUndoSnapshot(state: CircuitUiState = _uiState.value) {
+    lastContinuousTag = ""
+    lastContinuousMs = 0L
+    if (undoStack.size >= 50) {
+      undoStack.removeFirst()
+    }
+    undoStack.addLast(CircuitSnapshot(state.modules, state.wires, state.activePresetName))
+    redoStack.clear()
+  }
+
+  private fun pushContinuousUndoIfNeeded(tag: String, state: CircuitUiState = _uiState.value) {
+    val now = System.currentTimeMillis()
+    if (lastContinuousTag != tag || now - lastContinuousMs > 650L) {
+      if (undoStack.size >= 50) {
+        undoStack.removeFirst()
+      }
+      undoStack.addLast(CircuitSnapshot(state.modules, state.wires, state.activePresetName))
+      redoStack.clear()
+    }
+    lastContinuousTag = tag
+    lastContinuousMs = now
+  }
+
+  fun undo() {
+    if (undoStack.isEmpty()) return
+    lastContinuousTag = ""
+    val current = _uiState.value
+    if (redoStack.size >= 50) {
+      redoStack.removeFirst()
+    }
+    redoStack.addLast(CircuitSnapshot(current.modules, current.wires, current.activePresetName))
+    val target = undoStack.removeLast()
+    restoreSnapshot(target, statusMessage = "Undid change")
+  }
+
+  fun redo() {
+    if (redoStack.isEmpty()) return
+    lastContinuousTag = ""
+    val current = _uiState.value
+    if (undoStack.size >= 50) {
+      undoStack.removeFirst()
+    }
+    undoStack.addLast(CircuitSnapshot(current.modules, current.wires, current.activePresetName))
+    val target = redoStack.removeLast()
+    restoreSnapshot(target, statusMessage = "Redid change")
+  }
+
+  private fun restoreSnapshot(snapshot: CircuitSnapshot, statusMessage: String) {
+    restoreEmbeddedAudioClips(snapshot.modules, emptyMap())
+    engine.updateCircuit(snapshot.modules, snapshot.wires)
+    _uiState.update { cur ->
+      val validSelMod = cur.selectedModuleId?.takeIf { id -> snapshot.modules.any { it.id == id } }
+      val validSelWire = cur.selectedWireId?.takeIf { id -> snapshot.wires.any { it.id == id } }
+      cur.copy(
+        modules = snapshot.modules,
+        wires = snapshot.wires,
+        activePresetName = snapshot.activePresetName,
+        selectedModuleId = validSelMod,
+        selectedWireId = validSelWire,
+        pendingPort = null,
+        hasUnsavedChanges = true,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+        statusHint = statusMessage,
+      )
+    }
+  }
 
   init {
     val savedLibrary = storage?.loadCustomAmpsLibrary().orEmpty()
@@ -278,6 +366,7 @@ class CircuitViewModel(
   }
 
   fun newBlankCircuit() {
+    clearHistory()
     val modules =
       listOf(
         SynthModule("in_main", ModuleType.AUDIO_IN, x = 60f, y = 180f),
@@ -296,6 +385,8 @@ class CircuitViewModel(
         currentSaveFileName = null,
         currentSaveDisplayName = null,
         hasUnsavedChanges = false,
+        canUndo = false,
+        canRedo = false,
         panX = 20f,
         panY = 54f,
         zoom = 0.78f,
@@ -373,6 +464,7 @@ class CircuitViewModel(
   }
 
   private fun loadSavedDocument(doc: SavedCircuitDocument, fileName: String) {
+    clearHistory()
     restoreEmbeddedAudioClips(doc.modules, doc.embeddedAudioFiles)
     engine.updateCircuit(doc.modules, doc.wires)
     val mergedAmps = (_uiState.value.customAmps + doc.customAmps).distinctBy { it.id }
@@ -390,6 +482,8 @@ class CircuitViewModel(
         currentSaveFileName = fileName,
         currentSaveDisplayName = doc.name,
         hasUnsavedChanges = false,
+        canUndo = false,
+        canRedo = false,
         savedCircuits = storage?.listSavedCircuits().orEmpty(),
         customAmps = mergedAmps,
         panX = doc.panX,
@@ -454,6 +548,7 @@ class CircuitViewModel(
         val decoded = withContext(Dispatchers.IO) { AudioFileDecoder.decodeUri(context, uri) }
         engine.setAudioFileBuffer(moduleId, decoded.samples)
         _uiState.update { state ->
+          pushUndoSnapshot(state)
           val updated =
             state.modules.map { m ->
               if (m.id == moduleId) {
@@ -478,6 +573,8 @@ class CircuitViewModel(
             modules = updated,
             decodingFile = false,
             hasUnsavedChanges = true,
+            canUndo = undoStack.isNotEmpty(),
+            canRedo = redoStack.isNotEmpty(),
             statusHint = "Loaded ${decoded.displayName} (${"%.1f".format(decoded.durationSec)}s)",
           )
         }
@@ -496,6 +593,7 @@ class CircuitViewModel(
     val spec = BuiltInSamples.findInfo(sampleId) ?: return
     val samples = BuiltInSamples.generateSamples(sampleId)
     engine.setAudioFileBuffer(moduleId, samples)
+    pushUndoSnapshot()
     _uiState.update { state ->
       val updated =
         state.modules.map { m ->
@@ -521,6 +619,8 @@ class CircuitViewModel(
       state.copy(
         modules = updated,
         hasUnsavedChanges = true,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
         statusHint = "Loaded built-in sample: ${spec.name}",
       )
     }
@@ -582,8 +682,11 @@ class CircuitViewModel(
 
   fun moveModule(moduleId: String, deltaWorldX: Float, deltaWorldY: Float) {
     _uiState.update { state ->
+      pushContinuousUndoIfNeeded("move:$moduleId", state)
       state.copy(
         hasUnsavedChanges = true,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
         modules =
           state.modules.map { m ->
             if (m.id == moduleId) {
@@ -622,16 +725,22 @@ class CircuitViewModel(
 
   fun addVisualizerWithStyle(style: VisualizerStyle) {
     val state = _uiState.value
+    pushUndoSnapshot(state)
     val count = state.modules.size
     val worldCenterX = ((-state.panX + 180f) / state.zoom) + (count % 3) * 28f
     val worldCenterY = ((-state.panY + 180f) / state.zoom) + (count % 4) * 24f
+    val defaultLeds = if (style == VisualizerStyle.LED_HORIZ) 12 else 5
     val newModule =
       SynthModule(
         id = "vis_${UUID.randomUUID().toString().take(6)}",
         type = ModuleType.VISUALIZER,
         x = worldCenterX,
         y = worldCenterY,
-        params = defaultParamsFor(ModuleType.VISUALIZER).copy(visualizerStyle = style),
+        params =
+          defaultParamsFor(ModuleType.VISUALIZER).copy(
+            visualizerStyle = style,
+            visualizerLedCount = defaultLeds,
+          ),
       )
     val updatedModules = state.modules + newModule
     engine.updateCircuit(updatedModules, state.wires)
@@ -641,6 +750,8 @@ class CircuitViewModel(
         selectedModuleId = newModule.id,
         selectedWireId = null,
         hasUnsavedChanges = true,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
         statusHint = "Added ${style.label} Visualizer",
       )
     }
@@ -658,6 +769,7 @@ class CircuitViewModel(
       return
     }
     val state = _uiState.value
+    pushUndoSnapshot(state)
     val count = state.modules.size
     val worldCenterX = ((-state.panX + 180f) / state.zoom) + (count % 3) * 28f
     val worldCenterY = ((-state.panY + 180f) / state.zoom) + (count % 4) * 24f
@@ -676,6 +788,8 @@ class CircuitViewModel(
         selectedModuleId = newModule.id,
         selectedWireId = null,
         hasUnsavedChanges = true,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
         statusHint = "Added ${type.title}",
       )
     }
@@ -683,6 +797,7 @@ class CircuitViewModel(
 
   fun addCustomAmpInstance(def: CustomAmpDefinition) {
     val state = _uiState.value
+    pushUndoSnapshot(state)
     val count = state.modules.size
     val worldCenterX = ((-state.panX + 180f) / state.zoom) + (count % 3) * 28f
     val worldCenterY = ((-state.panY + 180f) / state.zoom) + (count % 4) * 24f
@@ -707,6 +822,8 @@ class CircuitViewModel(
         selectedModuleId = newModule.id,
         selectedWireId = null,
         hasUnsavedChanges = true,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
         statusHint = "Added Custom Amp: ${def.name}",
       )
     }
@@ -811,6 +928,7 @@ class CircuitViewModel(
   fun setMixerChannels(moduleId: String, channelCount: Int) {
     val clamped = channelCount.coerceIn(2, 6)
     val state = _uiState.value
+    pushUndoSnapshot(state)
     val allowedPorts = (1..clamped).map { "in_$it" }.toSet() + setOf("in_a", "in_b")
     val prunedWires =
       state.wires.filterNot { w ->
@@ -832,6 +950,8 @@ class CircuitViewModel(
         modules = updatedModules,
         wires = prunedWires,
         hasUnsavedChanges = true,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
         statusHint = "Mixer set to $clamped channels",
       )
     }
@@ -850,6 +970,7 @@ class CircuitViewModel(
       _uiState.update { it.copy(statusHint = "Keep at least 1 Audio Input device") }
       return
     }
+    pushUndoSnapshot()
     val updatedModules = _uiState.value.modules.filterNot { it.id == targetId }
     val updatedWires =
       _uiState.value.wires.filterNot { it.fromModuleId == targetId || it.toModuleId == targetId }
@@ -860,6 +981,8 @@ class CircuitViewModel(
         wires = updatedWires,
         selectedModuleId = null,
         hasUnsavedChanges = true,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
         statusHint = "Removed ${module.displayTitle()}",
       )
     }
@@ -867,6 +990,7 @@ class CircuitViewModel(
 
   fun cycleSwitchMode(moduleId: String) {
     _uiState.update { state ->
+      pushUndoSnapshot(state)
       val updated =
         state.modules.map { m ->
           if (m.id == moduleId && m.type == ModuleType.SWITCH_SPDT) {
@@ -882,7 +1006,12 @@ class CircuitViewModel(
           }
         }
       engine.updateParamsOnly(updated)
-      state.copy(modules = updated, hasUnsavedChanges = true)
+      state.copy(
+        modules = updated,
+        hasUnsavedChanges = true,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
     }
   }
 
@@ -944,6 +1073,7 @@ class CircuitViewModel(
       return
     }
 
+    pushUndoSnapshot(state)
     val newWire =
       WireConnection(
         id = "w_${UUID.randomUUID().toString().take(8)}",
@@ -960,19 +1090,26 @@ class CircuitViewModel(
         pendingPort = null,
         selectedWireId = newWire.id,
         hasUnsavedChanges = true,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
         statusHint = "Patched",
       )
     }
   }
 
   fun removeWire(wireId: String) {
-    val updatedWires = _uiState.value.wires.filterNot { it.id == wireId }
-    engine.updateCircuit(_uiState.value.modules, updatedWires)
+    val state = _uiState.value
+    if (state.wires.none { it.id == wireId }) return
+    pushUndoSnapshot(state)
+    val updatedWires = state.wires.filterNot { it.id == wireId }
+    engine.updateCircuit(state.modules, updatedWires)
     _uiState.update {
       it.copy(
         wires = updatedWires,
         selectedWireId = if (it.selectedWireId == wireId) null else it.selectedWireId,
         hasUnsavedChanges = true,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
         statusHint = "Disconnected",
       )
     }
@@ -980,12 +1117,31 @@ class CircuitViewModel(
 
   fun updateModuleParams(moduleId: String, transform: (ModuleParams) -> ModuleParams) {
     _uiState.update { state ->
+      pushContinuousUndoIfNeeded("param:$moduleId", state)
       val updated =
         state.modules.map { m ->
-          if (m.id == moduleId) m.copy(params = transform(m.params)) else m
+          if (m.id == moduleId) {
+            val next = transform(m.params)
+            val clamped =
+              next.copy(
+                visualizerLedCount = next.visualizerLedCount.coerceIn(3, 30),
+                volumeGain = next.volumeGain.coerceIn(0f, 2.0f),
+                reverbSize = next.reverbSize.coerceIn(0f, 1f),
+                reverbDamping = next.reverbDamping.coerceIn(0f, 1f),
+                reverbMix = next.reverbMix.coerceIn(0f, 1f),
+              )
+            m.copy(params = clamped)
+          } else {
+            m
+          }
         }
       engine.updateParamsOnly(updated)
-      state.copy(modules = updated, hasUnsavedChanges = true)
+      state.copy(
+        modules = updated,
+        hasUnsavedChanges = true,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
     }
   }
 
@@ -1020,6 +1176,7 @@ class CircuitViewModel(
   }
 
   fun loadPreset(preset: PresetPatch) {
+    clearHistory()
     restoreEmbeddedAudioClips(preset.modules, emptyMap())
     engine.updateCircuit(preset.modules, preset.wires)
     _uiState.update {
@@ -1038,6 +1195,8 @@ class CircuitViewModel(
         currentSaveFileName = null,
         currentSaveDisplayName = null,
         hasUnsavedChanges = false,
+        canUndo = false,
+        canRedo = false,
         panX = 20f,
         panY = 54f,
         zoom = 0.74f,

@@ -291,7 +291,9 @@ fun ModuleInspectorPanel(
           ModuleType.FILTER,
           ModuleType.BASS,
           ModuleType.TREBLE,
+          ModuleType.VOLUME_CONTROL,
           ModuleType.MIXER,
+          ModuleType.REVERB,
           ModuleType.DELAY,
           ModuleType.BITCRUSHER,
           ModuleType.NOISE_GATE ->
@@ -465,6 +467,28 @@ private fun AmplifierInspectorSection(
             accent = accent,
             testTag = "slider_amp_aux",
           ) { v -> onUpdateParams { it.copy(ampAuxGain = v) } }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Reverb Mix",
+            valueText = "${(p.reverbMix * 100).toInt()}%",
+            value = p.reverbMix,
+            range = 0f..1f,
+            accent = accent,
+            testTag = "slider_amp_reverb_mix",
+          ) { v -> onUpdateParams { it.copy(reverbMix = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Room Size",
+            valueText = "${(p.reverbSize * 100).toInt()}%",
+            value = p.reverbSize,
+            range = 0f..1f,
+            accent = accent,
+            testTag = "slider_amp_reverb_size",
+          ) { v -> onUpdateParams { it.copy(reverbSize = v) } }
         }
       }
     }
@@ -875,7 +899,7 @@ private fun SpeakerAndVisualizerInspectorSection(
           )
         }
       }
-      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(modifier = Modifier.weight(1f)) {
           ParamSlider(
             label = "Beat Sensitivity",
@@ -886,7 +910,7 @@ private fun SpeakerAndVisualizerInspectorSection(
             testTag = "slider_vis_sens",
           ) { v -> onUpdateParams { it.copy(visualizerSensitivity = v) } }
         }
-        Box(modifier = Modifier.weight(1f)) {
+        Box(modifier = Modifier.weight(0.7f)) {
           FilterChip(
             selected = p.visualizerPeakHold,
             onClick = { onUpdateParams { it.copy(visualizerPeakHold = !it.visualizerPeakHold) } },
@@ -897,6 +921,39 @@ private fun SpeakerAndVisualizerInspectorSection(
                 selectedLabelColor = SignalAmber,
               ),
           )
+        }
+      }
+      if (p.visualizerStyle == VisualizerStyle.LED_5_VERT || p.visualizerStyle == VisualizerStyle.LED_HORIZ) {
+        val ledCount = p.visualizerLedCount.coerceIn(3, 30)
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          IconButton(
+            onClick = { onUpdateParams { it.copy(visualizerLedCount = (ledCount - 1).coerceIn(3, 30)) } },
+            enabled = ledCount > 3,
+            modifier = Modifier.size(48.dp).testTag("vis_led_minus"),
+          ) {
+            Icon(Icons.Rounded.Remove, contentDescription = "Fewer LEDs", tint = accent)
+          }
+          Box(modifier = Modifier.weight(1f)) {
+            ParamSlider(
+              label = "LED Count (Max 30)",
+              valueText = "$ledCount LEDs",
+              value = ledCount.toFloat(),
+              range = 3f..30f,
+              accent = accent,
+              testTag = "slider_vis_led_count",
+            ) { v -> onUpdateParams { it.copy(visualizerLedCount = v.roundToInt().coerceIn(3, 30)) } }
+          }
+          IconButton(
+            onClick = { onUpdateParams { it.copy(visualizerLedCount = (ledCount + 1).coerceIn(3, 30)) } },
+            enabled = ledCount < 30,
+            modifier = Modifier.size(48.dp).testTag("vis_led_plus"),
+          ) {
+            Icon(Icons.Rounded.Add, contentDescription = "More LEDs", tint = accent)
+          }
         }
       }
     }
@@ -1057,7 +1114,7 @@ private fun AnalogAndPassiveInspectorSection(
 
     ModuleType.POTENTIOMETER -> {
       ParamSlider(
-        label = "Wiper Position (Log Taper)",
+        label = "Wiper (1 IN • 2 WIPER • 3 GND)",
         valueText = "${(p.potPosition * 100).toInt()}%",
         value = p.potPosition,
         range = 0f..1f,
@@ -1537,6 +1594,28 @@ private fun SourceIoInspectorSection(
         accent = accent,
         testTag = "slider_master_gain",
       ) { v -> onUpdateParams { it.copy(masterGain = v) } }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Reverb Mix",
+            valueText = "${(p.reverbMix * 100).toInt()}%",
+            value = p.reverbMix,
+            range = 0f..1f,
+            accent = accent,
+            testTag = "slider_out_reverb_mix",
+          ) { v -> onUpdateParams { it.copy(reverbMix = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Room Size",
+            valueText = "${(p.reverbSize * 100).toInt()}%",
+            value = p.reverbSize,
+            range = 0f..1f,
+            accent = accent,
+            testTag = "slider_out_reverb_size",
+          ) { v -> onUpdateParams { it.copy(reverbSize = v) } }
+        }
+      }
     }
 
     ModuleType.AC_GENERATOR -> {
@@ -1906,6 +1985,75 @@ private fun SynthAndEffectInspectorSection(
         accent = accent,
         testTag = "slider_mix_master",
       ) { v -> onUpdateParams { it.copy(ampMasterVol = v) } }
+    }
+
+    ModuleType.VOLUME_CONTROL -> {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Button(
+          onClick = { onUpdateParams { it.copy(volumeMuted = !it.volumeMuted) } },
+          colors =
+            ButtonDefaults.buttonColors(
+              containerColor = if (p.volumeMuted) SignalMagenta.copy(alpha = 0.16f) else LabInset,
+              contentColor = if (p.volumeMuted) SignalMagenta else accent,
+            ),
+          modifier = Modifier.height(48.dp).testTag("vol_mute_button"),
+        ) {
+          Icon(
+            imageVector = if (p.volumeMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+            contentDescription = "Mute Strength Block",
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(Modifier.width(4.dp))
+          Text(if (p.volumeMuted) "MUTED" else "ACTIVE", style = MaterialTheme.typography.labelMedium)
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Strength / Volume",
+            valueText = "${(p.volumeGain * 100).toInt()}%",
+            value = p.volumeGain,
+            range = 0f..2.0f,
+            accent = accent,
+            testTag = "slider_vol_gain",
+          ) { v -> onUpdateParams { it.copy(volumeGain = v) } }
+        }
+      }
+    }
+
+    ModuleType.REVERB -> {
+      ParamSlider(
+        label = "Reverb Mix",
+        valueText = "${(p.reverbMix * 100).toInt()}%",
+        value = p.reverbMix,
+        range = 0f..1f,
+        accent = accent,
+        testTag = "slider_reverb_mix",
+      ) { v -> onUpdateParams { it.copy(reverbMix = v) } }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Room Size",
+            valueText = "${(p.reverbSize * 100).toInt()}%",
+            value = p.reverbSize,
+            range = 0f..1f,
+            accent = accent,
+            testTag = "slider_reverb_size",
+          ) { v -> onUpdateParams { it.copy(reverbSize = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Damping",
+            valueText = "${(p.reverbDamping * 100).toInt()}%",
+            value = p.reverbDamping,
+            range = 0f..1f,
+            accent = accent,
+            testTag = "slider_reverb_damp",
+          ) { v -> onUpdateParams { it.copy(reverbDamping = v) } }
+        }
+      }
     }
 
     ModuleType.DELAY -> {

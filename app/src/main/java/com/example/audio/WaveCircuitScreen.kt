@@ -28,7 +28,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Close
@@ -211,6 +213,8 @@ fun WaveCircuitScreen() {
         CompactTopStudioBar(
           circuitName = uiState.activePresetName,
           hasUnsavedChanges = uiState.hasUnsavedChanges,
+          canUndo = uiState.canUndo,
+          canRedo = uiState.canRedo,
           audioPlaying = uiState.audioPlaying,
           audioOutConnected = telemetry.audioOutConnected,
           showScope = uiState.showScope,
@@ -223,6 +227,8 @@ fun WaveCircuitScreen() {
           onImportWvc = viewModel::requestImportWvcWithGuard,
           onSave = { saveDialogMode = "save" },
           onSaveAs = { saveDialogMode = "save_as" },
+          onUndo = viewModel::undo,
+          onRedo = viewModel::redo,
           onExportAudio = { showExportAudioDialog = true },
           onToggleAudio = viewModel::toggleAudioEngine,
           onToggleScope = viewModel::toggleScope,
@@ -241,48 +247,93 @@ fun WaveCircuitScreen() {
           OscilloscopeBar(telemetry = telemetry)
         }
 
-        // Pending Wire or Status Hint Pill
-        AnimatedVisibility(
-          visible = uiState.statusHint != null || uiState.pendingPort != null,
-          enter = fadeIn(),
-          exit = fadeOut(),
+        // Status Hint / Pending Wire Pill + Undo/Redo Capsule
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+          modifier = Modifier.fillMaxWidth(),
         ) {
-          Box(
-            modifier =
-              Modifier
-                .neuRaised(
-                  cornerRadius = 12.dp,
-                  elevation = 4.dp,
-                  surfaceColor = LabSurfaceElevated,
-                )
-                .then(
-                  if (uiState.pendingPort != null) {
-                    Modifier.border(1.dp, SignalAmber, RoundedCornerShape(12.dp))
-                  } else Modifier
-                ),
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+          Box(modifier = Modifier.weight(1f)) {
+            androidx.compose.animation.AnimatedVisibility(
+              visible = uiState.statusHint != null || uiState.pendingPort != null,
+              enter = fadeIn(),
+              exit = fadeOut(),
             ) {
-              Text(
-                text = uiState.statusHint ?: "Tap jack to patch",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (uiState.pendingPort != null) SignalAmber else InkPrimary,
-                modifier = Modifier.weight(1f, fill = false),
-              )
-              if (uiState.pendingPort != null) {
-                Spacer(Modifier.width(6.dp))
-                IconButton(
-                  onClick = {
-                    val p = uiState.pendingPort
-                    if (p != null) viewModel.onPortTapped(p)
-                  },
-                  modifier = Modifier.size(30.dp),
+              Box(
+                modifier =
+                  Modifier
+                    .neuRaised(
+                      cornerRadius = 12.dp,
+                      elevation = 4.dp,
+                      surfaceColor = LabSurfaceElevated,
+                    )
+                    .then(
+                      if (uiState.pendingPort != null) {
+                        Modifier.border(1.dp, SignalAmber, RoundedCornerShape(12.dp))
+                      } else Modifier
+                    ),
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                 ) {
-                  Icon(Icons.Rounded.Close, contentDescription = "Cancel Patch", tint = SignalAmber)
+                  Text(
+                    text = uiState.statusHint ?: "Tap jack to patch",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (uiState.pendingPort != null) SignalAmber else InkPrimary,
+                    modifier = Modifier.weight(1f, fill = false),
+                  )
+                  if (uiState.pendingPort != null) {
+                    Spacer(Modifier.width(6.dp))
+                    IconButton(
+                      onClick = {
+                        val p = uiState.pendingPort
+                        if (p != null) viewModel.onPortTapped(p)
+                      },
+                      modifier = Modifier.size(30.dp),
+                    ) {
+                      Icon(Icons.Rounded.Close, contentDescription = "Cancel Patch", tint = SignalAmber)
+                    }
+                  }
                 }
               }
+            }
+          }
+
+          Spacer(Modifier.width(8.dp))
+
+          // Undo / Redo Capsule
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier =
+              Modifier.neuRaised(
+                cornerRadius = 14.dp,
+                elevation = 4.dp,
+                surfaceColor = LabSurface,
+              ),
+          ) {
+            IconButton(
+              onClick = viewModel::undo,
+              enabled = uiState.canUndo,
+              modifier = Modifier.size(48.dp).testTag("undo_button"),
+            ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Rounded.Undo,
+                contentDescription = "Undo",
+                tint = if (uiState.canUndo) InkPrimary else InkMuted.copy(alpha = 0.45f),
+              )
+            }
+            IconButton(
+              onClick = viewModel::redo,
+              enabled = uiState.canRedo,
+              modifier = Modifier.size(48.dp).testTag("redo_button"),
+            ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Rounded.Redo,
+                contentDescription = "Redo",
+                tint = if (uiState.canRedo) InkPrimary else InkMuted.copy(alpha = 0.45f),
+              )
             }
           }
         }
@@ -391,16 +442,17 @@ fun WaveCircuitScreen() {
   // Unsaved Changes Warning Dialog (New Blank, Open Saved, Import .wvc, Load Preset)
   val pendingAction = uiState.pendingUnsavedAction
   if (pendingAction != null && saveDialogMode == null) {
-    val actionLabel =
+    val (actionLabel, clearActionText) =
       when (pendingAction) {
-        UnsavedAction.NewBlank -> "start a blank circuit"
-        is UnsavedAction.OpenSaved -> "open \"${pendingAction.fileName}\""
-        UnsavedAction.ImportWvc -> "import a .wvc circuit"
-        is UnsavedAction.LoadPreset -> "load preset \"${pendingAction.preset.name}\""
+        UnsavedAction.NewBlank -> "start a blank circuit" to "Clear & Open New"
+        is UnsavedAction.OpenSaved -> "open \"${pendingAction.fileName}\"" to "Clear & Open"
+        UnsavedAction.ImportWvc -> "import a .wvc circuit" to "Clear & Import"
+        is UnsavedAction.LoadPreset -> "load preset \"${pendingAction.preset.name}\"" to "Clear & Load"
       }
     UnsavedChangesWarningDialog(
       circuitName = uiState.activePresetName,
       actionLabel = actionLabel,
+      clearActionText = clearActionText,
       onSaveAndContinue = {
         continueUnsavedAfterSave = true
         saveDialogMode = "save"
@@ -562,6 +614,8 @@ fun WaveCircuitScreen() {
 private fun CompactTopStudioBar(
   circuitName: String,
   hasUnsavedChanges: Boolean,
+  canUndo: Boolean,
+  canRedo: Boolean,
   audioPlaying: Boolean,
   audioOutConnected: Boolean,
   showScope: Boolean,
@@ -571,6 +625,8 @@ private fun CompactTopStudioBar(
   onImportWvc: () -> Unit,
   onSave: () -> Unit,
   onSaveAs: () -> Unit,
+  onUndo: () -> Unit,
+  onRedo: () -> Unit,
   onExportAudio: () -> Unit,
   onToggleAudio: () -> Unit,
   onToggleScope: () -> Unit,
@@ -612,6 +668,25 @@ private fun CompactTopStudioBar(
             onDismissRequest = { studioMenuExpanded = false },
             containerColor = LabSurfaceElevated,
           ) {
+            DropdownMenuItem(
+              text = { Text("Undo", color = if (canUndo) InkPrimary else InkMuted) },
+              enabled = canUndo,
+              leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null, tint = if (canUndo) InkPrimary else InkMuted) },
+              onClick = {
+                studioMenuExpanded = false
+                onUndo()
+              },
+            )
+            DropdownMenuItem(
+              text = { Text("Redo", color = if (canRedo) InkPrimary else InkMuted) },
+              enabled = canRedo,
+              leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = null, tint = if (canRedo) InkPrimary else InkMuted) },
+              onClick = {
+                studioMenuExpanded = false
+                onRedo()
+              },
+            )
+            HorizontalDivider()
             DropdownMenuItem(
               text = { Text("New Blank Circuit", color = InkPrimary) },
               leadingIcon = { Icon(Icons.Rounded.NoteAdd, contentDescription = null, tint = InkPrimary) },

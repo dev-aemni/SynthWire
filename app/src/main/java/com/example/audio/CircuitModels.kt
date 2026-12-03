@@ -45,6 +45,8 @@ enum class ModuleType(
   TREBLE("Treble EQ", "TREB", ModuleCategory.FILTER_EQ),
   MIXER("Mixer", "MIX", ModuleCategory.UTILITY),
   DELAY("Delay", "DLY", ModuleCategory.UTILITY),
+  REVERB("Reverb", "REV", ModuleCategory.UTILITY),
+  VOLUME_CONTROL("Strength / Vol", "VOL", ModuleCategory.UTILITY),
   BITCRUSHER("Bitcrusher", "BIT", ModuleCategory.UTILITY),
   NOISE_GATE("Noise Gate", "GATE", ModuleCategory.UTILITY),
 }
@@ -261,8 +263,15 @@ data class ModuleParams(
   val subTuningHz: Float = 42f,
   // Beat Visualizers
   val visualizerStyle: VisualizerStyle = VisualizerStyle.LED_5_VERT,
+  val visualizerLedCount: Int = 5,
   val visualizerSensitivity: Float = 1.0f,
   val visualizerPeakHold: Boolean = true,
+  // Inline Strength / Vol & Reverb controls
+  val volumeGain: Float = 1.0f,
+  val volumeMuted: Boolean = false,
+  val reverbSize: Float = 0.55f,
+  val reverbDamping: Float = 0.45f,
+  val reverbMix: Float = 0.0f,
   // Small Parts & FX (LED Diode, Switch, Zener, Op-Amp, Bitcrusher, Noise Gate)
   val ledColor: LedColorChoice = LedColorChoice.EMERALD,
   val switchMode: SwitchMode = SwitchMode.PASS,
@@ -458,8 +467,9 @@ fun portsFor(type: ModuleType): List<PortDef> =
       )
     ModuleType.POTENTIOMETER ->
       listOf(
-        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
-        PortDef("out", "WIPER", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+        PortDef("in", "1 IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("ref", "3 GND", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "2 WIPER", PortDirection.OUTPUT, PortSignalKind.AUDIO),
       )
     ModuleType.RESISTOR ->
       listOf(
@@ -542,6 +552,17 @@ fun portsFor(type: ModuleType): List<PortDef> =
     ModuleType.DELAY ->
       listOf(
         PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.REVERB ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.VOLUME_CONTROL ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("cv", "VOL CV", PortDirection.INPUT, PortSignalKind.CV),
         PortDef("out", "OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
       )
     ModuleType.BITCRUSHER ->
@@ -697,6 +718,8 @@ fun defaultParamsFor(type: ModuleType): ModuleParams =
         gainB = 0.75f,
       )
     ModuleType.DELAY -> ModuleParams(delayMs = 260f, delayFeedback = 0.42f, delayMix = 0.35f)
+    ModuleType.REVERB -> ModuleParams(reverbSize = 0.58f, reverbDamping = 0.45f, reverbMix = 0.35f)
+    ModuleType.VOLUME_CONTROL -> ModuleParams(volumeGain = 1.0f, volumeMuted = false)
     ModuleType.BITCRUSHER -> ModuleParams(bitDepth = 6, downsampleFactor = 4, driveGain = 1.0f)
     ModuleType.NOISE_GATE -> ModuleParams(gateThreshold = 0.08f, releaseSec = 0.12f)
   }
