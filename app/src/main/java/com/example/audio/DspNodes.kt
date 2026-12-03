@@ -217,6 +217,106 @@ internal class SpeakerCabDsp(private val sampleRate: Float) {
   }
 }
 
+internal class WooferDsp(private val sampleRate: Float) {
+  private val bodyPeak = BiquadDsp(sampleRate)
+  private val coneLpf = BiquadDsp(sampleRate)
+
+  fun process(params: ModuleParams, input: Float): Float {
+    if (bodyPeak.shouldRefreshCoeffs()) {
+      val resHz = params.cabResonanceHz.coerceIn(45f, 180f)
+      val q = (0.6f + (1f - params.wooferDamping.coerceIn(0f, 1f)) * 1.4f)
+      bodyPeak.updatePeaking(resHz, q, 5.0f)
+      coneLpf.updateFilter(FilterMode.LOW_PASS, params.cabBrightness.coerceIn(450f, 5500f), 0.75f)
+    }
+    val shaped = coneLpf.processSample(bodyPeak.processSample(input))
+    return tanh((shaped * 1.1).toDouble()).toFloat()
+  }
+}
+
+internal class SubwooferDsp(private val sampleRate: Float) {
+  private val portBoost = BiquadDsp(sampleRate)
+  private val subLpf = BiquadDsp(sampleRate)
+
+  fun process(params: ModuleParams, input: Float): Float {
+    if (portBoost.shouldRefreshCoeffs()) {
+      val tune = params.subTuningHz.coerceIn(26f, 80f)
+      portBoost.updateLowShelf(tune, params.ampBassDb.coerceIn(-6f, 16f))
+      subLpf.updateFilter(FilterMode.LOW_PASS, params.cabBrightness.coerceIn(55f, 240f), 0.95f)
+    }
+    val sub = subLpf.processSample(portBoost.processSample(input))
+    return tanh((sub * 1.18).toDouble()).toFloat()
+  }
+}
+
+internal class OpAmpDsp {
+  fun process(params: ModuleParams, inPos: Float, inNeg: Float): Float {
+    val diff = if (params.opAmpInverting) -(inPos + inNeg) else (inPos - inNeg)
+    val gain = params.preampGain.coerceIn(0.25f, 12f)
+    return tanh((diff * gain).toDouble()).toFloat() * 1.05f
+  }
+}
+
+internal class ZenerDiodeDsp {
+  fun process(params: ModuleParams, input: Float): Float {
+    val vz = params.zenerThreshold.coerceIn(0.15f, 1.2f)
+    val x = input * params.driveGain.coerceIn(0.5f, 6f)
+    return when {
+      x > vz -> vz + tanh(((x - vz) * 2.5).toDouble()).toFloat() * 0.12f
+      x < -0.65f -> -0.65f + tanh(((x + 0.65f) * 2.5).toDouble()).toFloat() * 0.12f
+      else -> x
+    }
+  }
+}
+
+internal class LedDiodeDsp {
+  fun process(params: ModuleParams, input: Float): Float {
+    val x = input * params.driveGain.coerceIn(0.5f, 6f)
+    return tanh((x * 1.15).toDouble()).toFloat() * 0.92f
+  }
+}
+
+internal class SwitchSpdtDsp {
+  fun process(params: ModuleParams, input: Float): Float =
+    when (params.switchMode) {
+      SwitchMode.PASS -> input
+      SwitchMode.MUTE -> 0f
+      SwitchMode.INVERT -> -input
+    }
+}
+
+internal class BitcrusherDsp {
+  private var holdCounter = 0
+  private var heldSample = 0f
+
+  fun process(params: ModuleParams, input: Float): Float {
+    val factor = params.downsampleFactor.coerceIn(1, 32)
+    if (holdCounter == 0) {
+      val bits = params.bitDepth.coerceIn(2, 16)
+      val levels = (1 shl (bits - 1)).toFloat()
+      val driven = (input * params.driveGain.coerceIn(0.5f, 4f)).coerceIn(-1f, 1f)
+      heldSample = kotlin.math.round(driven * levels) / levels
+    }
+    holdCounter = (holdCounter + 1) % factor
+    return heldSample
+  }
+}
+
+internal class NoiseGateDsp(private val sampleRate: Float) {
+  private var env = 0f
+
+  fun process(params: ModuleParams, input: Float): Float {
+    val absIn = abs(input)
+    val attack = 1f - exp(-1f / (0.003f * sampleRate))
+    val release = 1f - exp(-1f / (params.releaseSec.coerceIn(0.02f, 0.8f) * sampleRate))
+    env += (absIn - env) * (if (absIn > env) attack else release)
+    val thresh = params.gateThreshold.coerceIn(0.005f, 0.5f)
+    val gateGain =
+      if (env >= thresh) 1f
+      else (env / thresh).coerceIn(0f, 1f).let { it * it }
+    return input * gateGain
+  }
+}
+
 /**
  * Reusable dual-tap crossfading granular pitch shifter (smooth, low-latency, +/-24 semitones).
  */

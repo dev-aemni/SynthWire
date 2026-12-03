@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,9 +18,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -27,6 +29,9 @@ import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
@@ -47,6 +52,10 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -60,6 +69,7 @@ import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.LabInset
 import com.example.ui.theme.LabSurfaceBorder
 import com.example.ui.theme.LabSurfaceElevated
+import com.example.ui.theme.PhosphorCyan
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SignalMagenta
@@ -123,11 +133,14 @@ fun SelectedWireBar(
 @Composable
 fun ModuleInspectorPanel(
   module: SynthModule,
+  canDeleteModule: Boolean,
   micPermissionGranted: Boolean,
   decodingFile: Boolean,
   onRequestMicPermission: () -> Unit,
   onPickAudioFile: () -> Unit,
+  onLoadBuiltInSample: (String) -> Unit = {},
   onRestartAudioFile: () -> Unit,
+  onExportAudio: () -> Unit = {},
   onUpdateParams: ((ModuleParams) -> ModuleParams) -> Unit,
   onSetMixerChannels: (Int) -> Unit = {},
   onOpenCustomAmpMaker: () -> Unit = {},
@@ -139,6 +152,7 @@ fun ModuleInspectorPanel(
   val accent = CircuitGeometry.accentColorFor(module)
   val surface = CircuitGeometry.cardSurfaceColorFor(module, selected = true)
   val p = module.params
+  var expanded by remember(module.id) { mutableStateOf(false) }
 
   Box(
     modifier =
@@ -148,7 +162,7 @@ fun ModuleInspectorPanel(
         .border(1.dp, accent.copy(alpha = 0.48f), RoundedCornerShape(20.dp)),
   ) {
     Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-      // Inspector Header with matching Component Glyph
+      // Inspector Header with matching Component Glyph & Expand Toggle
       Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth(),
@@ -163,7 +177,17 @@ fun ModuleInspectorPanel(
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f),
         )
-        if (!module.type.isSingleton) {
+        IconButton(
+          onClick = { expanded = !expanded },
+          modifier = Modifier.size(48.dp).testTag("toggle_inspector_expand"),
+        ) {
+          Icon(
+            imageVector = if (expanded) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+            contentDescription = if (expanded) "Collapse Inspector" else "Expand Inspector",
+            tint = InkSecondary,
+          )
+        }
+        if (canDeleteModule) {
           IconButton(
             onClick = onDeleteModule,
             modifier = Modifier.size(48.dp).testTag("delete_module_button"),
@@ -185,7 +209,7 @@ fun ModuleInspectorPanel(
         modifier =
           Modifier
             .fillMaxWidth()
-            .heightIn(max = 205.dp)
+            .heightIn(max = if (expanded) 380.dp else 210.dp)
             .verticalScroll(rememberScrollState()),
       ) {
         when (module.type) {
@@ -194,6 +218,7 @@ fun ModuleInspectorPanel(
           ModuleType.CLASS_D_AMP,
           ModuleType.FUZZ_AMP,
           ModuleType.BRIDGE_AMP,
+          ModuleType.OPAMP,
           ModuleType.CUSTOM_AMP ->
             AmplifierInspectorSection(
               type = module.type,
@@ -201,6 +226,16 @@ fun ModuleInspectorPanel(
               accent = accent,
               onUpdateParams = onUpdateParams,
               onOpenCustomAmpMaker = onOpenCustomAmpMaker,
+            )
+
+          ModuleType.WOOFER,
+          ModuleType.SUBWOOFER,
+          ModuleType.VISUALIZER ->
+            SpeakerAndVisualizerInspectorSection(
+              type = module.type,
+              p = p,
+              accent = accent,
+              onUpdateParams = onUpdateParams,
             )
 
           ModuleType.PITCH_SHIFTER,
@@ -215,6 +250,9 @@ fun ModuleInspectorPanel(
           ModuleType.PREAMP,
           ModuleType.POTENTIOMETER,
           ModuleType.DIODE_CLIPPER,
+          ModuleType.ZENER_DIODE,
+          ModuleType.LED_DIODE,
+          ModuleType.SWITCH_SPDT,
           ModuleType.TRANSFORMER,
           ModuleType.SPEAKER_CAB,
           ModuleType.RESISTOR,
@@ -241,7 +279,9 @@ fun ModuleInspectorPanel(
               decodingFile = decodingFile,
               onRequestMicPermission = onRequestMicPermission,
               onPickAudioFile = onPickAudioFile,
+              onLoadBuiltInSample = onLoadBuiltInSample,
               onRestartAudioFile = onRestartAudioFile,
+              onExportAudio = onExportAudio,
               onUpdateParams = onUpdateParams,
             )
 
@@ -252,7 +292,9 @@ fun ModuleInspectorPanel(
           ModuleType.BASS,
           ModuleType.TREBLE,
           ModuleType.MIXER,
-          ModuleType.DELAY ->
+          ModuleType.DELAY,
+          ModuleType.BITCRUSHER,
+          ModuleType.NOISE_GATE ->
             SynthAndEffectInspectorSection(
               module = module,
               p = p,
@@ -267,6 +309,7 @@ fun ModuleInspectorPanel(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AmplifierInspectorSection(
   type: ModuleType,
@@ -277,9 +320,9 @@ private fun AmplifierInspectorSection(
 ) {
   when (type) {
     ModuleType.AMPLIFIER_MACHINE -> {
-      Row(
+      FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         AmpVoicing.entries.forEach { v ->
           FilterChip(
@@ -712,10 +755,157 @@ private fun AmplifierInspectorSection(
       }
     }
 
+    ModuleType.OPAMP -> {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+          selected = !p.opAmpInverting,
+          onClick = { onUpdateParams { it.copy(opAmpInverting = false) } },
+          label = { Text("Non-Inverting", style = MaterialTheme.typography.labelSmall) },
+        )
+        FilterChip(
+          selected = p.opAmpInverting,
+          onClick = { onUpdateParams { it.copy(opAmpInverting = true) } },
+          label = { Text("Inverting (-)", style = MaterialTheme.typography.labelSmall) },
+        )
+      }
+      ParamSlider(
+        label = "Op-Amp Gain",
+        valueText = "${"%.1f".format(p.preampGain)}x",
+        value = p.preampGain,
+        range = 0.25f..12f,
+        accent = accent,
+        testTag = "slider_opamp_gain",
+      ) { v -> onUpdateParams { it.copy(preampGain = v) } }
+    }
+
     else -> Unit
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpeakerAndVisualizerInspectorSection(
+  type: ModuleType,
+  p: ModuleParams,
+  accent: Color,
+  onUpdateParams: ((ModuleParams) -> ModuleParams) -> Unit,
+) {
+  when (type) {
+    ModuleType.WOOFER, ModuleType.SUBWOOFER -> {
+      val sizes = if (type == ModuleType.SUBWOOFER) listOf(15, 18, 21) else listOf(10, 12, 15)
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        sizes.forEach { inch ->
+          FilterChip(
+            selected = p.wooferInches == inch,
+            onClick = { onUpdateParams { it.copy(wooferInches = inch) } },
+            label = { Text("$inch\" Driver", style = MaterialTheme.typography.labelSmall) },
+            colors =
+              FilterChipDefaults.filterChipColors(
+                selectedContainerColor = accent.copy(alpha = 0.18f),
+                selectedLabelColor = accent,
+              ),
+          )
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          if (type == ModuleType.SUBWOOFER) {
+            ParamSlider(
+              label = "Sub Tuning",
+              valueText = "${p.subTuningHz.toInt()} Hz",
+              value = p.subTuningHz,
+              range = 26f..80f,
+              accent = accent,
+              testTag = "slider_sub_tuning",
+            ) { v -> onUpdateParams { it.copy(subTuningHz = v) } }
+          } else {
+            ParamSlider(
+              label = "Cone LPF",
+              valueText = "${p.cabBrightness.toInt()} Hz",
+              value = p.cabBrightness,
+              range = 450f..5500f,
+              accent = accent,
+              testTag = "slider_woofer_cutoff",
+            ) { v -> onUpdateParams { it.copy(cabBrightness = v) } }
+          }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          if (type == ModuleType.SUBWOOFER) {
+            ParamSlider(
+              label = "Sub LPF",
+              valueText = "${p.cabBrightness.toInt()} Hz",
+              value = p.cabBrightness,
+              range = 55f..240f,
+              accent = accent,
+              testTag = "slider_sub_lpf",
+            ) { v -> onUpdateParams { it.copy(cabBrightness = v) } }
+          } else {
+            ParamSlider(
+              label = "Suspension Damp",
+              valueText = "${(p.wooferDamping * 100).toInt()}%",
+              value = p.wooferDamping,
+              range = 0.1f..1.0f,
+              accent = accent,
+              testTag = "slider_woofer_damping",
+            ) { v -> onUpdateParams { it.copy(wooferDamping = v) } }
+          }
+        }
+      }
+    }
+
+    ModuleType.VISUALIZER -> {
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        VisualizerStyle.entries.forEach { style ->
+          FilterChip(
+            selected = p.visualizerStyle == style,
+            onClick = { onUpdateParams { it.copy(visualizerStyle = style) } },
+            label = { Text(style.label, style = MaterialTheme.typography.labelSmall) },
+            colors =
+              FilterChipDefaults.filterChipColors(
+                selectedContainerColor = accent.copy(alpha = 0.18f),
+                selectedLabelColor = accent,
+              ),
+            modifier = Modifier.testTag("vis_style_${style.name.lowercase()}"),
+          )
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Beat Sensitivity",
+            valueText = "${"%.1f".format(p.visualizerSensitivity)}x",
+            value = p.visualizerSensitivity,
+            range = 0.4f..3.0f,
+            accent = accent,
+            testTag = "slider_vis_sens",
+          ) { v -> onUpdateParams { it.copy(visualizerSensitivity = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          FilterChip(
+            selected = p.visualizerPeakHold,
+            onClick = { onUpdateParams { it.copy(visualizerPeakHold = !it.visualizerPeakHold) } },
+            label = { Text("Peak Hold", style = MaterialTheme.typography.labelSmall) },
+            colors =
+              FilterChipDefaults.filterChipColors(
+                selectedContainerColor = SignalAmber.copy(alpha = 0.2f),
+                selectedLabelColor = SignalAmber,
+              ),
+          )
+        }
+      }
+    }
+
+    else -> Unit
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PitchAndSplitterInspectorSection(
   type: ModuleType,
@@ -724,9 +914,9 @@ private fun PitchAndSplitterInspectorSection(
   onUpdateParams: ((ModuleParams) -> ModuleParams) -> Unit,
 ) {
   if (type == ModuleType.PITCH_SHIFTER) {
-    Row(
+    FlowRow(
       horizontalArrangement = Arrangement.spacedBy(6.dp),
-      modifier = Modifier.horizontalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
       listOf(-12f, -7f, -5f, 0f, 5f, 7f, 12f).forEach { st ->
         FilterChip(
@@ -776,9 +966,9 @@ private fun PitchAndSplitterInspectorSection(
       }
     }
   } else {
-    Row(
+    FlowRow(
       horizontalArrangement = Arrangement.spacedBy(6.dp),
-      modifier = Modifier.horizontalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
       SplitterMode.entries.forEach { sm ->
         FilterChip(
@@ -877,9 +1067,10 @@ private fun AnalogAndPassiveInspectorSection(
     }
 
     ModuleType.DIODE_CLIPPER -> {
-      Row(
+      @OptIn(ExperimentalLayoutApi::class)
+      FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         DiodeType.entries.forEach { d ->
           FilterChip(
@@ -1107,10 +1298,80 @@ private fun AnalogAndPassiveInspectorSection(
       ) { v -> onUpdateParams { it.copy(driveGain = v) } }
     }
 
+    ModuleType.ZENER_DIODE -> {
+      ParamSlider(
+        label = "Zener Clamp (Vz)",
+        valueText = "${"%.2f".format(p.zenerThreshold)} V",
+        value = p.zenerThreshold,
+        range = 0.15f..1.2f,
+        accent = accent,
+        testTag = "slider_zener_vz",
+      ) { v -> onUpdateParams { it.copy(zenerThreshold = v) } }
+      ParamSlider(
+        label = "Clamp Drive",
+        valueText = "${"%.1f".format(p.driveGain)}x",
+        value = p.driveGain,
+        range = 0.5f..6.0f,
+        accent = accent,
+        testTag = "slider_zener_drive",
+      ) { v -> onUpdateParams { it.copy(driveGain = v) } }
+    }
+
+    ModuleType.LED_DIODE -> {
+      @OptIn(ExperimentalLayoutApi::class)
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        LedColorChoice.entries.forEach { lc ->
+          FilterChip(
+            selected = p.ledColor == lc,
+            onClick = { onUpdateParams { it.copy(ledColor = lc) } },
+            label = { Text(lc.label, style = MaterialTheme.typography.labelSmall) },
+            colors =
+              FilterChipDefaults.filterChipColors(
+                selectedContainerColor = accent.copy(alpha = 0.2f),
+                selectedLabelColor = accent,
+              ),
+          )
+        }
+      }
+      ParamSlider(
+        label = "LED Drive Gain",
+        valueText = "${"%.1f".format(p.driveGain)}x",
+        value = p.driveGain,
+        range = 0.5f..6.0f,
+        accent = accent,
+        testTag = "slider_led_drive",
+      ) { v -> onUpdateParams { it.copy(driveGain = v) } }
+    }
+
+    ModuleType.SWITCH_SPDT -> {
+      @OptIn(ExperimentalLayoutApi::class)
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        SwitchMode.entries.forEach { sm ->
+          FilterChip(
+            selected = p.switchMode == sm,
+            onClick = { onUpdateParams { it.copy(switchMode = sm) } },
+            label = { Text(sm.label, style = MaterialTheme.typography.labelMedium) },
+            colors =
+              FilterChipDefaults.filterChipColors(
+                selectedContainerColor = accent.copy(alpha = 0.22f),
+                selectedLabelColor = accent,
+              ),
+          )
+        }
+      }
+    }
+
     else -> Unit
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SourceIoInspectorSection(
   type: ModuleType,
@@ -1120,14 +1381,16 @@ private fun SourceIoInspectorSection(
   decodingFile: Boolean,
   onRequestMicPermission: () -> Unit,
   onPickAudioFile: () -> Unit,
+  onLoadBuiltInSample: (String) -> Unit,
   onRestartAudioFile: () -> Unit,
+  onExportAudio: () -> Unit,
   onUpdateParams: ((ModuleParams) -> ModuleParams) -> Unit,
 ) {
   when (type) {
     ModuleType.AUDIO_IN -> {
-      Row(
+      FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         InputSourceMode.entries.forEach { mode ->
           val selected = p.inputSource == mode
@@ -1141,7 +1404,6 @@ private fun SourceIoInspectorSection(
                 }
                 InputSourceMode.AUDIO_FILE -> {
                   onUpdateParams { it.copy(inputSource = mode) }
-                  if (p.fileName.isBlank()) onPickAudioFile()
                 }
                 else -> onUpdateParams { it.copy(inputSource = mode) }
               }
@@ -1178,6 +1440,11 @@ private fun SourceIoInspectorSection(
           onRestart = onRestartAudioFile,
           onToggleLoop = { onUpdateParams { it.copy(fileLoop = !it.fileLoop) } },
         )
+        BuiltInSampleChipsRow(
+          activeSampleId = p.samplePresetId,
+          accent = accent,
+          onSelectSample = onLoadBuiltInSample,
+        )
       }
       ParamSlider(
         label = "Input Gain",
@@ -1199,6 +1466,11 @@ private fun SourceIoInspectorSection(
         onPickFile = onPickAudioFile,
         onRestart = onRestartAudioFile,
         onToggleLoop = { onUpdateParams { it.copy(fileLoop = !it.fileLoop) } },
+      )
+      BuiltInSampleChipsRow(
+        activeSampleId = p.samplePresetId,
+        accent = accent,
+        onSelectSample = onLoadBuiltInSample,
       )
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(modifier = Modifier.weight(1f)) {
@@ -1227,7 +1499,7 @@ private fun SourceIoInspectorSection(
     ModuleType.AUDIO_OUT -> {
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth(),
       ) {
         Button(
@@ -1244,20 +1516,27 @@ private fun SourceIoInspectorSection(
             contentDescription = "Mute Toggle",
             modifier = Modifier.size(18.dp),
           )
-          Spacer(Modifier.width(6.dp))
+          Spacer(Modifier.width(4.dp))
           Text(if (p.muted) "MUTED" else "LIVE", style = MaterialTheme.typography.labelMedium)
         }
-        Box(modifier = Modifier.weight(1f)) {
-          ParamSlider(
-            label = "Master Level",
-            valueText = "${(p.masterGain * 100).toInt()}%",
-            value = p.masterGain,
-            range = 0f..1.25f,
-            accent = accent,
-            testTag = "slider_master_gain",
-          ) { v -> onUpdateParams { it.copy(masterGain = v) } }
+        Button(
+          onClick = onExportAudio,
+          colors = ButtonDefaults.buttonColors(containerColor = SignalEmerald, contentColor = Color.White),
+          modifier = Modifier.height(48.dp).testTag("inspector_export_wav_button"),
+        ) {
+          Icon(Icons.Rounded.GraphicEq, contentDescription = "Export Audio WAV", modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(4.dp))
+          Text("Export WAV", style = MaterialTheme.typography.labelMedium)
         }
       }
+      ParamSlider(
+        label = "Master Level",
+        valueText = "${(p.masterGain * 100).toInt()}%",
+        value = p.masterGain,
+        range = 0f..1.25f,
+        accent = accent,
+        testTag = "slider_master_gain",
+      ) { v -> onUpdateParams { it.copy(masterGain = v) } }
     }
 
     ModuleType.AC_GENERATOR -> {
@@ -1662,7 +1941,73 @@ private fun SynthAndEffectInspectorSection(
       }
     }
 
+    ModuleType.BITCRUSHER -> {
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Bit Depth",
+            valueText = "${p.bitDepth} bit",
+            value = p.bitDepth.toFloat(),
+            range = 2f..16f,
+            accent = accent,
+            testTag = "slider_bit_depth",
+          ) { v -> onUpdateParams { it.copy(bitDepth = v.roundToInt()) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Rate Hold",
+            valueText = "${p.downsampleFactor}x",
+            value = p.downsampleFactor.toFloat(),
+            range = 1f..24f,
+            accent = accent,
+            testTag = "slider_bit_hold",
+          ) { v -> onUpdateParams { it.copy(downsampleFactor = v.roundToInt()) } }
+        }
+      }
+    }
+
+    ModuleType.NOISE_GATE -> {
+      ParamSlider(
+        label = "Gate Threshold",
+        valueText = "${"%.2f".format(p.gateThreshold)}",
+        value = p.gateThreshold,
+        range = 0.005f..0.4f,
+        accent = accent,
+        testTag = "slider_gate_thresh",
+      ) { v -> onUpdateParams { it.copy(gateThreshold = v) } }
+    }
+
     else -> Unit
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BuiltInSampleChipsRow(
+  activeSampleId: String,
+  accent: Color,
+  onSelectSample: (String) -> Unit,
+) {
+  Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Text("Built-In Samples (saved inside .wvc)", style = MaterialTheme.typography.labelSmall, color = InkSecondary)
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      BuiltInSamples.catalog.forEach { spec ->
+        FilterChip(
+          selected = activeSampleId == spec.id,
+          onClick = { onSelectSample(spec.id) },
+          label = { Text(spec.name, style = MaterialTheme.typography.labelSmall) },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = accent.copy(alpha = 0.2f),
+              selectedLabelColor = accent,
+            ),
+          modifier = Modifier.testTag("sample_${spec.id}"),
+        )
+      }
+    }
   }
 }
 
@@ -1699,7 +2044,7 @@ private fun AudioFileControlRow(
     }
     Column(modifier = Modifier.weight(1f)) {
       Text(
-        text = if (decoding) "Decoding..." else fileName.ifBlank { "Tap icon to pick MP3/WAV" },
+        text = if (decoding) "Decoding..." else fileName.ifBlank { "Pick MP3/WAV or built-in sample" },
         style = MaterialTheme.typography.labelMedium,
         color = InkPrimary,
         maxLines = 1,
@@ -1757,15 +2102,16 @@ private fun PassiveFilterModeSelector(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WaveformSelector(
   selected: WaveformType,
   accent: Color,
   onSelect: (WaveformType) -> Unit,
 ) {
-  Row(
+  FlowRow(
     horizontalArrangement = Arrangement.spacedBy(6.dp),
-    modifier = Modifier.horizontalScroll(rememberScrollState()),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     WaveformType.entries.forEach { wf ->
       FilterChip(

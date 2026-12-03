@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,6 +73,7 @@ import com.example.ui.theme.LabInset
 import com.example.ui.theme.NeuShadowDark
 import com.example.ui.theme.PhosphorCyan
 import com.example.ui.theme.SignalAmber
+import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SignalMagenta
 import com.example.ui.theme.neuInset
 import com.example.ui.theme.neuRaised
@@ -99,7 +101,9 @@ fun CircuitCanvas(
   onMoveModule: (String, Float, Float) -> Unit,
   onPortTapped: (PortRef) -> Unit,
   onConnectPorts: (PortRef, PortRef) -> Unit,
+  onRemoveWire: (String) -> Unit,
   onTriggerEnvelope: (String) -> Unit,
+  onCycleSwitch: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val density = LocalDensity.current.density
@@ -117,6 +121,8 @@ fun CircuitCanvas(
   val latestOnPanZoom by rememberUpdatedState(onPanZoom)
   val latestOnSelectModule by rememberUpdatedState(onSelectModule)
   val latestOnSelectWire by rememberUpdatedState(onSelectWire)
+  val latestOnConnectPorts by rememberUpdatedState(onConnectPorts)
+  val latestOnRemoveWire by rememberUpdatedState(onRemoveWire)
 
   fun findSnapTarget(
     startPort: PortRef,
@@ -211,6 +217,7 @@ fun CircuitCanvas(
           }
         ModuleNodeCard(
           module = module,
+          telemetryFlow = telemetryFlow,
           isSelected = isSelected,
           pendingPort = uiState.pendingPort,
           connectedPorts = connectedPorts,
@@ -257,6 +264,7 @@ fun CircuitCanvas(
           },
           onCancelPortDrag = { dragWire = null },
           onQuickTrigger = { onTriggerEnvelope(module.id) },
+          onCycleSwitch = { onCycleSwitch(module.id) },
         )
       }
     }
@@ -269,6 +277,156 @@ fun CircuitCanvas(
       panY = uiState.panY,
       zoom = uiState.zoom,
       density = density,
+    )
+
+    // Selected Wire Endpoint Drag-to-Disconnect & Reconnect Handles
+    val selectedWire = uiState.wires.find { it.id == uiState.selectedWireId }
+    if (selectedWire != null) {
+      val fromMod = moduleMap[selectedWire.fromModuleId]
+      val toMod = moduleMap[selectedWire.toModuleId]
+      val fromPortDef = fromMod?.ports?.find { it.id == selectedWire.fromPortId }
+      val toPortDef = toMod?.ports?.find { it.id == selectedWire.toPortId }
+      val fromWorld = fromMod?.let { CircuitGeometry.portWorldDp(it, selectedWire.fromPortId) }
+      val toWorld = toMod?.let { CircuitGeometry.portWorldDp(it, selectedWire.toPortId) }
+
+      if (fromMod != null && toMod != null && fromPortDef != null && toPortDef != null && fromWorld != null && toWorld != null) {
+        val fromPx = CircuitGeometry.worldDpToScreenPx(fromWorld, uiState.panX, uiState.panY, uiState.zoom, density)
+        val toPx = CircuitGeometry.worldDpToScreenPx(toWorld, uiState.panX, uiState.panY, uiState.zoom, density)
+        val fromRef = PortRef(fromMod.id, fromPortDef.id, fromPortDef.direction, fromPortDef.kind)
+        val toRef = PortRef(toMod.id, toPortDef.id, toPortDef.direction, toPortDef.kind)
+
+        // Dragging FROM jack detaches FROM end while keeping TO end anchored
+        SelectedWireEndpointHandle(
+          wireId = selectedWire.id,
+          grabbedScreenPx = fromPx,
+          oppositePort = toRef,
+          oppositeScreenPx = toPx,
+          density = density,
+          testTag = "wire_handle_from",
+          onDetachAndStartDrag = {
+            latestOnRemoveWire(selectedWire.id)
+            dragWire = DragWireState(toRef, toPx, fromPx, null, null)
+          },
+          onMoveDrag = { deltaPx ->
+            dragWire?.let { cur ->
+              val nextScr = cur.currentScreenPx + deltaPx
+              val snap = findSnapTarget(cur.startPort, nextScr)
+              dragWire =
+                cur.copy(
+                  currentScreenPx = nextScr,
+                  snappedTarget = snap?.first,
+                  snappedScreenPx = snap?.second,
+                )
+            }
+          },
+          onFinishDrag = {
+            dragWire?.let { cur ->
+              val target = cur.snappedTarget
+              if (target != null) {
+                val (outP, inP) =
+                  if (cur.startPort.direction == PortDirection.OUTPUT) cur.startPort to target
+                  else target to cur.startPort
+                latestOnConnectPorts(outP, inP)
+              }
+            }
+            dragWire = null
+          },
+          onCancelDrag = { dragWire = null },
+        )
+
+        // Dragging TO jack detaches TO end while keeping FROM end anchored
+        SelectedWireEndpointHandle(
+          wireId = selectedWire.id,
+          grabbedScreenPx = toPx,
+          oppositePort = fromRef,
+          oppositeScreenPx = fromPx,
+          density = density,
+          testTag = "wire_handle_to",
+          onDetachAndStartDrag = {
+            latestOnRemoveWire(selectedWire.id)
+            dragWire = DragWireState(fromRef, fromPx, toPx, null, null)
+          },
+          onMoveDrag = { deltaPx ->
+            dragWire?.let { cur ->
+              val nextScr = cur.currentScreenPx + deltaPx
+              val snap = findSnapTarget(cur.startPort, nextScr)
+              dragWire =
+                cur.copy(
+                  currentScreenPx = nextScr,
+                  snappedTarget = snap?.first,
+                  snappedScreenPx = snap?.second,
+                )
+            }
+          },
+          onFinishDrag = {
+            dragWire?.let { cur ->
+              val target = cur.snappedTarget
+              if (target != null) {
+                val (outP, inP) =
+                  if (cur.startPort.direction == PortDirection.OUTPUT) cur.startPort to target
+                  else target to cur.startPort
+                latestOnConnectPorts(outP, inP)
+              }
+            }
+            dragWire = null
+          },
+          onCancelDrag = { dragWire = null },
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun SelectedWireEndpointHandle(
+  wireId: String,
+  grabbedScreenPx: Offset,
+  oppositePort: PortRef,
+  oppositeScreenPx: Offset,
+  density: Float,
+  testTag: String,
+  onDetachAndStartDrag: () -> Unit,
+  onMoveDrag: (Offset) -> Unit,
+  onFinishDrag: () -> Unit,
+  onCancelDrag: () -> Unit,
+) {
+  val sizeDp = 36f
+  val latestOnDetach by rememberUpdatedState(onDetachAndStartDrag)
+  val latestOnMove by rememberUpdatedState(onMoveDrag)
+  val latestOnFinish by rememberUpdatedState(onFinishDrag)
+  val latestOnCancel by rememberUpdatedState(onCancelDrag)
+
+  Box(
+    contentAlignment = Alignment.Center,
+    modifier =
+      Modifier
+        .offset {
+          IntOffset(
+            (grabbedScreenPx.x - (sizeDp * 0.5f) * density).roundToInt(),
+            (grabbedScreenPx.y - (sizeDp * 0.5f) * density).roundToInt(),
+          )
+        }
+        .size(sizeDp.dp)
+        .testTag(testTag)
+        .pointerInput(wireId, oppositePort) {
+          detectDragGestures(
+            onDragStart = { latestOnDetach() },
+            onDrag = { change, dragAmount ->
+              change.consume()
+              latestOnMove(dragAmount)
+            },
+            onDragEnd = { latestOnFinish() },
+            onDragCancel = { latestOnCancel() },
+          )
+        },
+  ) {
+    Box(
+      modifier =
+        Modifier
+          .size(18.dp)
+          .clip(CircleShape)
+          .background(SignalMagenta.copy(alpha = 0.25f))
+          .border(2.dp, Color.White, CircleShape)
     )
   }
 }
@@ -319,6 +477,13 @@ private fun WireAndGridCanvasLayer(
         zoom = uiState.zoom,
         measure = sharedMeasure,
       )
+      if (isSelected) {
+        val ringR = 11f * density
+        drawCircle(SignalMagenta.copy(alpha = 0.35f), radius = ringR, center = p1)
+        drawCircle(SignalMagenta, radius = ringR, center = p1, style = Stroke(2.2f * density))
+        drawCircle(SignalMagenta.copy(alpha = 0.35f), radius = ringR, center = p2)
+        drawCircle(SignalMagenta, radius = ringR, center = p2, style = Stroke(2.2f * density))
+      }
     }
 
     dragWire?.let { dw ->
@@ -368,6 +533,7 @@ private fun SignalLedOverlayLayer(
 @Composable
 private fun ModuleNodeCard(
   module: SynthModule,
+  telemetryFlow: StateFlow<AudioTelemetry>,
   isSelected: Boolean,
   pendingPort: PortRef?,
   connectedPorts: Set<String>,
@@ -380,8 +546,10 @@ private fun ModuleNodeCard(
   onEndPortDrag: () -> Unit,
   onCancelPortDrag: () -> Unit,
   onQuickTrigger: () -> Unit,
+  onCycleSwitch: () -> Unit,
 ) {
   val density = LocalDensity.current.density
+  val touchSlopPx = LocalViewConfiguration.current.touchSlop
   val accent = CircuitGeometry.accentColorFor(module)
   val cardColor = CircuitGeometry.cardSurfaceColorFor(module, isSelected)
   val totalW = CircuitGeometry.nodeWidthDp(module)
@@ -424,7 +592,6 @@ private fun ModuleNodeCard(
               var moved = false
               var totalDx = 0f
               var totalDy = 0f
-              val slopPx = 4f * density
 
               while (true) {
                 val event = awaitPointerEvent()
@@ -439,7 +606,7 @@ private fun ModuleNodeCard(
                 if (delta != Offset.Zero) {
                   totalDx += delta.x
                   totalDy += delta.y
-                  if (!moved && hypot(totalDx, totalDy) > slopPx) {
+                  if (!moved && hypot(totalDx, totalDy) > touchSlopPx) {
                     moved = true
                     latestOnSelect()
                   }
@@ -516,6 +683,14 @@ private fun ModuleNodeCard(
             )
           }
         }
+
+        // Embedded Hardware Visual Well (Woofers, Visualizers, LEDs, Switch)
+        ModuleHardwareVisualWell(
+          module = module,
+          telemetryFlow = telemetryFlow,
+          accent = accent,
+          onCycleSwitch = onCycleSwitch,
+        )
 
         // Port Label Rows
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -945,6 +1120,82 @@ fun ComponentBadgeGlyph(type: ModuleType, accent: Color, modifier: Modifier = Mo
           quadraticTo(w * 0.88f, h * 0.5f, w * 0.72f, h * 0.70f)
         }
         drawPath(arc1, accent, style = stroke)
+      }
+      ModuleType.WOOFER, ModuleType.SUBWOOFER -> {
+        val outerR = if (type == ModuleType.SUBWOOFER) w * 0.45f else w * 0.42f
+        drawCircle(accent.copy(alpha = 0.18f), radius = outerR)
+        drawCircle(accent, radius = outerR, style = Stroke(1.6.dp.toPx()))
+        drawCircle(accent, radius = outerR * 0.62f, style = Stroke(1.1.dp.toPx()))
+        drawCircle(accent, radius = outerR * 0.25f)
+      }
+      ModuleType.VISUALIZER -> {
+        for (i in 0 until 5) {
+          val yFrac = 0.12f + i * 0.17f
+          val barColor = if (i < 2) SignalAmber else SignalEmerald
+          drawRoundRect(
+            color = barColor,
+            topLeft = Offset(w * 0.22f, h * yFrac),
+            size = Size(w * 0.56f, h * 0.11f),
+            cornerRadius = CornerRadius(1.5.dp.toPx()),
+          )
+        }
+      }
+      ModuleType.OPAMP -> {
+        val tri = Path().apply {
+          moveTo(w * 0.16f, h * 0.14f)
+          lineTo(w * 0.88f, h * 0.50f)
+          lineTo(w * 0.16f, h * 0.86f)
+          close()
+        }
+        drawPath(tri, accent.copy(alpha = 0.18f))
+        drawPath(tri, accent, style = stroke)
+        drawLine(accent, Offset(w * 0.26f, h * 0.38f), Offset(w * 0.42f, h * 0.38f), strokeWidth = 1.2.dp.toPx())
+        drawLine(accent, Offset(w * 0.34f, h * 0.30f), Offset(w * 0.34f, h * 0.46f), strokeWidth = 1.2.dp.toPx())
+        drawLine(accent, Offset(w * 0.26f, h * 0.64f), Offset(w * 0.42f, h * 0.64f), strokeWidth = 1.2.dp.toPx())
+      }
+      ModuleType.ZENER_DIODE -> {
+        val tri = Path().apply {
+          moveTo(w * 0.22f, h * 0.22f)
+          lineTo(w * 0.22f, h * 0.78f)
+          lineTo(w * 0.66f, h * 0.50f)
+          close()
+        }
+        drawPath(tri, accent)
+        val zBar = Path().apply {
+          moveTo(w * 0.58f, h * 0.18f)
+          lineTo(w * 0.70f, h * 0.24f)
+          lineTo(w * 0.70f, h * 0.76f)
+          lineTo(w * 0.82f, h * 0.82f)
+        }
+        drawPath(zBar, accent, style = stroke)
+      }
+      ModuleType.LED_DIODE -> {
+        drawCircle(accent.copy(alpha = 0.25f), radius = w * 0.36f, center = Offset(w * 0.48f, h * 0.55f))
+        drawCircle(accent, radius = w * 0.24f, center = Offset(w * 0.48f, h * 0.55f))
+        drawLine(accent, Offset(w * 0.70f, h * 0.28f), Offset(w * 0.86f, h * 0.14f), strokeWidth = 1.3.dp.toPx())
+        drawLine(accent, Offset(w * 0.78f, h * 0.42f), Offset(w * 0.94f, h * 0.28f), strokeWidth = 1.3.dp.toPx())
+      }
+      ModuleType.SWITCH_SPDT -> {
+        drawCircle(accent, radius = 2.dp.toPx(), center = Offset(w * 0.16f, h * 0.50f))
+        drawCircle(accent, radius = 2.dp.toPx(), center = Offset(w * 0.84f, h * 0.28f))
+        drawCircle(accent, radius = 2.dp.toPx(), center = Offset(w * 0.84f, h * 0.72f))
+        drawLine(accent, Offset(w * 0.16f, h * 0.50f), Offset(w * 0.82f, h * 0.28f), strokeWidth = sw)
+      }
+      ModuleType.BITCRUSHER -> {
+        val steps = Path().apply {
+          moveTo(w * 0.08f, h * 0.74f)
+          lineTo(w * 0.30f, h * 0.74f)
+          lineTo(w * 0.30f, h * 0.46f)
+          lineTo(w * 0.54f, h * 0.46f)
+          lineTo(w * 0.54f, h * 0.24f)
+          lineTo(w * 0.90f, h * 0.24f)
+        }
+        drawPath(steps, accent, style = stroke)
+      }
+      ModuleType.NOISE_GATE -> {
+        drawLine(accent, Offset(w * 0.12f, h * 0.72f), Offset(w * 0.46f, h * 0.72f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.46f, h * 0.72f), Offset(w * 0.56f, h * 0.26f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.56f, h * 0.26f), Offset(w * 0.90f, h * 0.26f), strokeWidth = sw)
       }
     }
   }

@@ -26,11 +26,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NoteAdd
@@ -182,6 +184,158 @@ fun SaveCircuitDialog(
     dismissButton = {
       TextButton(onClick = onDismiss) {
         Text("Cancel", color = InkSecondary)
+      }
+    },
+  )
+}
+
+@Composable
+fun UnsavedChangesWarningDialog(
+  circuitName: String,
+  actionLabel: String,
+  onSaveAndContinue: () -> Unit,
+  onDiscardAndContinue: () -> Unit,
+  onCancel: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onCancel,
+    containerColor = LabSurfaceElevated,
+    icon = {
+      Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = SignalAmber)
+    },
+    title = {
+      Text(
+        text = "Unsaved Changes",
+        color = InkPrimary,
+        style = MaterialTheme.typography.titleMedium,
+      )
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text = "Your existing work in \"$circuitName\" has unsaved edits and will be lost if you $actionLabel. Save your circuit before continuing?",
+          color = InkSecondary,
+          style = MaterialTheme.typography.bodyMedium,
+        )
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Button(
+            onClick = onDiscardAndContinue,
+            colors = ButtonDefaults.buttonColors(containerColor = SignalMagenta.copy(alpha = 0.14f), contentColor = SignalMagenta),
+            modifier = Modifier.weight(1f).testTag("unsaved_discard_button"),
+          ) {
+            Text("Discard", maxLines = 1)
+          }
+          Button(
+            onClick = onSaveAndContinue,
+            colors = ButtonDefaults.buttonColors(containerColor = PhosphorCyan, contentColor = Color.White),
+            modifier = Modifier.weight(1.3f).testTag("unsaved_save_continue_button"),
+          ) {
+            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Save First", maxLines = 1)
+          }
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onCancel, modifier = Modifier.testTag("unsaved_cancel_button")) {
+        Text("Cancel", color = InkSecondary)
+      }
+    },
+  )
+}
+
+@Composable
+fun ExportAudioDialog(
+  defaultFileName: String,
+  audioOutConnected: Boolean,
+  exporting: Boolean,
+  onDismiss: () -> Unit,
+  onDownloadWav: (fileName: String, durationSec: Float) -> Unit,
+  onShareWav: (fileName: String, durationSec: Float) -> Unit,
+) {
+  var nameInput by remember(defaultFileName) { mutableStateOf(defaultFileName) }
+  var selectedDuration by remember { mutableStateOf(6f) }
+  val durations = listOf(3f, 6f, 12f, 20f)
+
+  AlertDialog(
+    onDismissRequest = { if (!exporting) onDismiss() },
+    containerColor = LabSurfaceElevated,
+    icon = {
+      Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = SignalEmerald)
+    },
+    title = {
+      Text("Export Audio Output (.wav)", color = InkPrimary, style = MaterialTheme.typography.titleMedium)
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (!audioOutConnected) {
+          Text(
+            text = "Warning: No wire is connected to Audio Output yet, so exported WAV may be silent.",
+            style = MaterialTheme.typography.labelSmall,
+            color = SignalAmber,
+          )
+        }
+        OutlinedTextField(
+          value = nameInput,
+          onValueChange = { nameInput = it },
+          singleLine = true,
+          enabled = !exporting,
+          label = { Text("WAV File Name") },
+          modifier = Modifier.fillMaxWidth().testTag("export_wav_name_input"),
+        )
+        Text("Render Duration (44.1 kHz 16-bit PCM)", style = MaterialTheme.typography.labelSmall, color = InkSecondary)
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          durations.forEach { d ->
+            FilterChip(
+              selected = selectedDuration == d,
+              enabled = !exporting,
+              onClick = { selectedDuration = d },
+              label = { Text("${d.toInt()}s") },
+              colors =
+                FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = SignalEmerald.copy(alpha = 0.2f),
+                  selectedLabelColor = SignalEmerald,
+                ),
+            )
+          }
+        }
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Button(
+            onClick = { onDownloadWav(nameInput, selectedDuration) },
+            enabled = nameInput.isNotBlank() && !exporting,
+            colors = ButtonDefaults.buttonColors(containerColor = SignalEmerald, contentColor = Color.White),
+            modifier = Modifier.weight(1f).testTag("export_wav_download_button"),
+          ) {
+            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(if (exporting) "..." else "Download")
+          }
+          Button(
+            onClick = { onShareWav(nameInput, selectedDuration) },
+            enabled = nameInput.isNotBlank() && !exporting,
+            colors = ButtonDefaults.buttonColors(containerColor = PhosphorCyan, contentColor = Color.White),
+            modifier = Modifier.weight(1f).testTag("export_wav_share_button"),
+          ) {
+            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Share")
+          }
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss, enabled = !exporting) {
+        Text("Close", color = InkSecondary)
       }
     },
   )

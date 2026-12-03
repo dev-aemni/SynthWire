@@ -7,6 +7,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -58,54 +60,104 @@ import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.neuInset
 import com.example.ui.theme.neuRaised
 
+private enum class CatalogFilterTab(val label: String) {
+  ALL("All"),
+  SPEAKERS_VIS("Woofers & Vis"),
+  AMPS("Amps"),
+  PARTS("Parts"),
+  SOURCES("Sources & FX"),
+}
+
 private data class ModuleCatalogEntry(
   val type: ModuleType,
   val tag: String,
+  val visStyle: VisualizerStyle? = null,
 )
 
 private val moduleCatalog =
   listOf(
+    // Woofers, Subwoofers & Beat Visualizers
+    ModuleCatalogEntry(ModuleType.WOOFER, "12\" Driver"),
+    ModuleCatalogEntry(ModuleType.SUBWOOFER, "18\" Reflex Sub"),
+    ModuleCatalogEntry(ModuleType.VISUALIZER, "0/0/0/1/1 Tower", VisualizerStyle.LED_5_VERT),
+    ModuleCatalogEntry(ModuleType.VISUALIZER, "Horiz Beat Bar", VisualizerStyle.LED_HORIZ),
+    ModuleCatalogEntry(ModuleType.VISUALIZER, "6-Band EQ", VisualizerStyle.SPECTRUM_BARS),
+    ModuleCatalogEntry(ModuleType.VISUALIZER, "Pulse Ring", VisualizerStyle.BEAT_RING),
+    ModuleCatalogEntry(ModuleType.VISUALIZER, "Mini Scope", VisualizerStyle.MINI_SCOPE),
+    ModuleCatalogEntry(ModuleType.SPEAKER_CAB, "Cab Mic"),
+    // Amplifiers & ICs
     ModuleCatalogEntry(ModuleType.AMPLIFIER_MACHINE, "Multi-In Amp"),
     ModuleCatalogEntry(ModuleType.CLASS_A_AMP, "Tube Class-A"),
     ModuleCatalogEntry(ModuleType.CLASS_D_AMP, "Hi-Fi Class-D"),
     ModuleCatalogEntry(ModuleType.FUZZ_AMP, "Overdrive Stack"),
     ModuleCatalogEntry(ModuleType.BRIDGE_AMP, "Push-Pull BTL"),
-    ModuleCatalogEntry(ModuleType.PITCH_SHIFTER, "Pitch Shift"),
-    ModuleCatalogEntry(ModuleType.SIGNAL_SPLITTER, "1→2 Divider"),
-    ModuleCatalogEntry(ModuleType.MIXER, "2–6 Ch Mix"),
+    ModuleCatalogEntry(ModuleType.OPAMP, "+ / - Diff IC"),
     ModuleCatalogEntry(ModuleType.PREAMP, "Grid Preamp"),
-    ModuleCatalogEntry(ModuleType.POTENTIOMETER, "Log Pot"),
-    ModuleCatalogEntry(ModuleType.DIODE_CLIPPER, "Si/Ge/LED"),
     ModuleCatalogEntry(ModuleType.TRANSFORMER, "Step-Up"),
-    ModuleCatalogEntry(ModuleType.SPEAKER_CAB, "Cab Mic"),
-    ModuleCatalogEntry(ModuleType.AUDIO_FILE, "MP3 / WAV"),
-    ModuleCatalogEntry(ModuleType.AC_GENERATOR, "AC Wave"),
+    ModuleCatalogEntry(ModuleType.PITCH_SHIFTER, "Pitch Shift"),
+    // Small Electronic Parts
+    ModuleCatalogEntry(ModuleType.LED_DIODE, "Glow Clamp"),
+    ModuleCatalogEntry(ModuleType.SWITCH_SPDT, "ON/MUTE/INV"),
+    ModuleCatalogEntry(ModuleType.ZENER_DIODE, "Vz Clamp"),
     ModuleCatalogEntry(ModuleType.RESISTOR, "100Ω–50k"),
+    ModuleCatalogEntry(ModuleType.POTENTIOMETER, "Log Pot"),
     ModuleCatalogEntry(ModuleType.CAPACITOR_NP, "Non-Pol"),
     ModuleCatalogEntry(ModuleType.CAPACITOR_POL, "Polarized"),
     ModuleCatalogEntry(ModuleType.INDUCTOR, "1–500 mH"),
     ModuleCatalogEntry(ModuleType.NPN_TRANSISTOR, "C / B / E"),
+    ModuleCatalogEntry(ModuleType.DIODE_CLIPPER, "Si/Ge/LED"),
+    // Sources & Utilities / FX
+    ModuleCatalogEntry(ModuleType.AUDIO_IN, "Multi-In OK"),
+    ModuleCatalogEntry(ModuleType.AUDIO_FILE, "MP3/WAV/Samples"),
+    ModuleCatalogEntry(ModuleType.AC_GENERATOR, "AC Wave"),
     ModuleCatalogEntry(ModuleType.OSCILLATOR, "Synth VCO"),
+    ModuleCatalogEntry(ModuleType.LFO, "0.1–20 Hz"),
+    ModuleCatalogEntry(ModuleType.ENVELOPE, "ADSR VCA"),
     ModuleCatalogEntry(ModuleType.FILTER, "LPF/HPF/BPF"),
     ModuleCatalogEntry(ModuleType.BASS, "Low Shelf"),
     ModuleCatalogEntry(ModuleType.TREBLE, "High Shelf"),
-    ModuleCatalogEntry(ModuleType.ENVELOPE, "ADSR VCA"),
-    ModuleCatalogEntry(ModuleType.LFO, "0.1–20 Hz"),
+    ModuleCatalogEntry(ModuleType.MIXER, "2–6 Ch Mix"),
+    ModuleCatalogEntry(ModuleType.SIGNAL_SPLITTER, "1→2 Divider"),
     ModuleCatalogEntry(ModuleType.DELAY, "Echo Line"),
-    ModuleCatalogEntry(ModuleType.AUDIO_IN, "Main In"),
-    ModuleCatalogEntry(ModuleType.AUDIO_OUT, "Main Out"),
+    ModuleCatalogEntry(ModuleType.BITCRUSHER, "Lo-Fi Bits"),
+    ModuleCatalogEntry(ModuleType.NOISE_GATE, "Gate Clamp"),
+    ModuleCatalogEntry(ModuleType.AUDIO_OUT, "Single Out"),
   )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddModuleBottomSheet(
   customAmps: List<CustomAmpDefinition> = emptyList(),
   onDismiss: () -> Unit,
   onSelectModule: (ModuleType) -> Unit,
+  onSelectVisualizerStyle: (VisualizerStyle) -> Unit = { onSelectModule(ModuleType.VISUALIZER) },
   onSelectCustomAmp: (CustomAmpDefinition) -> Unit = {},
   onOpenCustomAmpMaker: () -> Unit = {},
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  var selectedTab by remember { mutableStateOf(CatalogFilterTab.ALL) }
+
+  val filteredCatalog =
+    remember(selectedTab) {
+      when (selectedTab) {
+        CatalogFilterTab.ALL -> moduleCatalog
+        CatalogFilterTab.SPEAKERS_VIS ->
+          moduleCatalog.filter { it.type.category == ModuleCategory.SPEAKER_VIS }
+        CatalogFilterTab.AMPS ->
+          moduleCatalog.filter { it.type.category == ModuleCategory.AMPLIFIER }
+        CatalogFilterTab.PARTS ->
+          moduleCatalog.filter { it.type.category == ModuleCategory.PASSIVE }
+        CatalogFilterTab.SOURCES ->
+          moduleCatalog.filter {
+            it.type.category == ModuleCategory.SOURCE ||
+              it.type.category == ModuleCategory.FILTER_EQ ||
+              it.type.category == ModuleCategory.MODULATION ||
+              it.type.category == ModuleCategory.UTILITY ||
+              it.type.category == ModuleCategory.IO
+          }
+      }
+    }
+
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
@@ -141,56 +193,80 @@ fun AddModuleBottomSheet(
         )
       }
 
-      Spacer(Modifier.height(8.dp))
+      // Clickable Category Filter Tabs (no hidden horizontal drag needed)
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+      ) {
+        CatalogFilterTab.entries.forEach { tab ->
+          FilterChip(
+            selected = selectedTab == tab,
+            onClick = { selectedTab = tab },
+            label = { Text(tab.label, style = MaterialTheme.typography.labelSmall) },
+            colors =
+              FilterChipDefaults.filterChipColors(
+                selectedContainerColor = PhosphorCyan.copy(alpha = 0.18f),
+                selectedLabelColor = PhosphorCyan,
+              ),
+          )
+        }
+      }
+
+      Spacer(Modifier.height(4.dp))
       LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 104.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth().height(420.dp),
+        modifier = Modifier.fillMaxWidth().height(400.dp),
       ) {
         // User's Custom Amp SubCircuit ICs
-        items(customAmps, key = { "ca_${it.id}" }) { def ->
-          val accent = Color(def.accentArgb.toInt())
-          Box(
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .neuRaised(cornerRadius = 12.dp, elevation = 3.dp, surfaceColor = LabSurfaceElevated)
-                .border(1.dp, accent.copy(alpha = 0.48f), RoundedCornerShape(12.dp))
-                .clip(RoundedCornerShape(12.dp))
-                .clickable {
-                  onSelectCustomAmp(def)
-                  onDismiss()
-                },
-          ) {
-            Column(
-              horizontalAlignment = Alignment.CenterHorizontally,
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp),
+        if (selectedTab == CatalogFilterTab.ALL || selectedTab == CatalogFilterTab.AMPS) {
+          items(customAmps, key = { "ca_${it.id}" }) { def ->
+            val accent = Color(def.accentArgb.toInt())
+            Box(
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .neuRaised(cornerRadius = 12.dp, elevation = 3.dp, surfaceColor = LabSurfaceElevated)
+                  .border(1.dp, accent.copy(alpha = 0.48f), RoundedCornerShape(12.dp))
+                  .clip(RoundedCornerShape(12.dp))
+                  .clickable {
+                    onSelectCustomAmp(def)
+                    onDismiss()
+                  },
             ) {
-              ComponentBadgeGlyph(type = ModuleType.CUSTOM_AMP, accent = accent, modifier = Modifier.size(22.dp))
-              Spacer(Modifier.height(5.dp))
-              Text(
-                text = def.name,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
-                color = InkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-              )
-              Text(
-                text = "${def.inputCount}→${def.outputCount} Sub",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                color = accent,
-                maxLines = 1,
-              )
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp),
+              ) {
+                ComponentBadgeGlyph(type = ModuleType.CUSTOM_AMP, accent = accent, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.height(5.dp))
+                Text(
+                  text = def.name,
+                  style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
+                  color = InkPrimary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  textAlign = TextAlign.Center,
+                )
+                Text(
+                  text = "${def.inputCount}→${def.outputCount} Sub",
+                  style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                  color = accent,
+                  maxLines = 1,
+                )
+              }
             }
           }
         }
 
-        // Standard Parts & Amplifiers Grid
-        items(moduleCatalog, key = { it.type.name }) { item ->
+        // Standard Parts, Woofers, Visualizers & Amplifiers Grid
+        items(filteredCatalog, key = { "${it.type.name}_${it.visStyle?.name ?: ""}" }) { item ->
           val accent = CircuitGeometry.accentColorFor(item.type)
           val surface = CircuitGeometry.cardSurfaceColorFor(item.type, selected = false)
+          val displayTitle = item.visStyle?.label ?: item.type.title
+          val tagSuffix = item.visStyle?.name?.lowercase()?.let { "_$it" } ?: ""
           Box(
             modifier =
               Modifier
@@ -198,9 +274,13 @@ fun AddModuleBottomSheet(
                 .neuRaised(cornerRadius = 12.dp, elevation = 3.dp, surfaceColor = surface)
                 .border(0.8.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                 .clip(RoundedCornerShape(12.dp))
-                .testTag("add_module_${item.type.name.lowercase()}")
+                .testTag("add_module_${item.type.name.lowercase()}$tagSuffix")
                 .clickable {
-                  onSelectModule(item.type)
+                  if (item.visStyle != null) {
+                    onSelectVisualizerStyle(item.visStyle)
+                  } else {
+                    onSelectModule(item.type)
+                  }
                   onDismiss()
                 },
           ) {
@@ -211,7 +291,7 @@ fun AddModuleBottomSheet(
               ComponentBadgeGlyph(type = item.type, accent = accent, modifier = Modifier.size(22.dp))
               Spacer(Modifier.height(5.dp))
               Text(
-                text = item.type.title,
+                text = displayTitle,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
                 color = InkPrimary,
                 maxLines = 1,

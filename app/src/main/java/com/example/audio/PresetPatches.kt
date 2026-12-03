@@ -3,6 +3,7 @@ package com.example.audio
 object PresetPatches {
   val all: List<PresetPatch> =
     listOf(
+      subAndLedVisualizerRig(),
       amplifierMachineRig(),
       classAFuzzPitchRig(),
       discreteHiFiAmp(),
@@ -14,6 +15,89 @@ object PresetPatches {
     )
 
   fun defaultPatch(): PresetPatch = all.first()
+
+  private fun subAndLedVisualizerRig(): PresetPatch {
+    val kickSpec = BuiltInSamples.findInfo("kick_808")!!
+    val modules =
+      listOf(
+        SynthModule(
+          id = "in_main",
+          type = ModuleType.AUDIO_IN,
+          x = 24f,
+          y = 140f,
+          params =
+            ModuleParams(
+              inputSource = InputSourceMode.AUDIO_FILE,
+              samplePresetId = kickSpec.id,
+              fileName = "${kickSpec.name}.wav",
+              fileDurationSec = kickSpec.durationSec,
+              fileLoop = true,
+              filePlaying = true,
+              inputGain = 0.95f,
+            ),
+        ),
+        SynthModule(
+          id = "amp_1",
+          type = ModuleType.AMPLIFIER_MACHINE,
+          x = 240f,
+          y = 110f,
+          params =
+            ModuleParams(
+              ampVoicing = AmpVoicing.BASS_PRO,
+              ampBassDb = 6f,
+              ampTrebleDb = 2f,
+              ampMasterVol = 0.9f,
+              driveGain = 1.35f,
+            ),
+        ),
+        SynthModule(
+          id = "sub_1",
+          type = ModuleType.SUBWOOFER,
+          x = 480f,
+          y = 40f,
+          params = ModuleParams(wooferInches = 18, subTuningHz = 40f, cabBrightness = 125f, ampBassDb = 6f),
+        ),
+        SynthModule(
+          id = "woof_1",
+          type = ModuleType.WOOFER,
+          x = 480f,
+          y = 260f,
+          params = ModuleParams(wooferInches = 12, wooferDamping = 0.5f, cabResonanceHz = 85f, cabBrightness = 1400f),
+        ),
+        SynthModule(
+          id = "vis_1",
+          type = ModuleType.VISUALIZER,
+          x = 720f,
+          y = 90f,
+          params = ModuleParams(visualizerStyle = VisualizerStyle.LED_5_VERT, visualizerSensitivity = 1.5f),
+        ),
+        SynthModule(
+          id = "out_main",
+          type = ModuleType.AUDIO_OUT,
+          x = 940f,
+          y = 145f,
+          params = ModuleParams(masterGain = 0.85f, muted = false),
+        ),
+      )
+
+    val wires =
+      listOf(
+        WireConnection("w1", "in_main", "out", "amp_1", "ch1"),
+        WireConnection("w2", "amp_1", "sub_out", "sub_1", "in"),
+        WireConnection("w3", "amp_1", "main_out", "woof_1", "in"),
+        WireConnection("w4", "sub_1", "out", "vis_1", "in"),
+        WireConnection("w5", "woof_1", "out", "vis_1", "in"),
+        WireConnection("w6", "vis_1", "out", "out_main", "in"),
+      )
+
+    return PresetPatch(
+      id = "sub_led_tower_rig",
+      name = "Sub & 5-LED Tower Rig",
+      subtitle = "808 Sample -> Amp -> 18\" Sub + 12\" Woofer -> 5-LED Vis -> Out",
+      modules = modules,
+      wires = wires,
+    )
+  }
 
   private fun amplifierMachineRig(): PresetPatch {
     val modules =

@@ -32,8 +32,11 @@ import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Piano
@@ -42,6 +45,9 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.SaveAs
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,13 +86,17 @@ import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.neuInset
 import com.example.ui.theme.neuRaised
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun WaveCircuitScreen() {
   val context = LocalContext.current
   val viewModel: CircuitViewModel = viewModel(factory = CircuitViewModel.factory(context))
   val storage = remember(context) { CircuitStorage.fromContext(context) }
+  val scope = rememberCoroutineScope()
 
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
@@ -94,10 +105,14 @@ fun WaveCircuitScreen() {
   var showPresetsSheet by remember { mutableStateOf(false) }
   var showSavedSheet by remember { mutableStateOf(false) }
   var showCustomAmpMaker by remember { mutableStateOf(false) }
+  var showExportAudioDialog by remember { mutableStateOf(false) }
+  var exportingAudio by remember { mutableStateOf(false) }
   var saveDialogMode by remember { mutableStateOf<String?>(null) } // "save" or "save_as"
+  var continueUnsavedAfterSave by remember { mutableStateOf(false) }
 
   var pendingFileTargetModuleId by remember { mutableStateOf<String?>(null) }
   var pendingDownloadFileName by remember { mutableStateOf<String?>(null) }
+  var pendingExportWavBytes by remember { mutableStateOf<ByteArray?>(null) }
 
   val micPermissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -130,6 +145,22 @@ fun WaveCircuitScreen() {
       pendingDownloadFileName = null
     }
 
+  val saveWavDocumentLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/wav")) { uri ->
+      val bytes = pendingExportWavBytes
+      if (uri != null && bytes != null) {
+        val ok = AudioExporter.exportWavToUri(context, uri, bytes)
+        viewModel.setStatusHint(if (ok) "Exported WAV audio" else "WAV export failed")
+      }
+      pendingExportWavBytes = null
+    }
+
+  LaunchedEffect(uiState.pendingImportPickerTrigger) {
+    if (uiState.pendingImportPickerTrigger > 0) {
+      importWvcLauncher.launch(arrayOf("*/*"))
+    }
+  }
+
   LaunchedEffect(Unit) {
     val granted =
       ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -161,7 +192,9 @@ fun WaveCircuitScreen() {
         onMoveModule = viewModel::moveModule,
         onPortTapped = viewModel::onPortTapped,
         onConnectPorts = viewModel::connectPorts,
+        onRemoveWire = viewModel::removeWire,
         onTriggerEnvelope = viewModel::triggerEnvelope,
+        onCycleSwitch = viewModel::cycleSwitchMode,
         modifier = Modifier.fillMaxSize().testTag("circuit_canvas"),
       )
 
@@ -182,18 +215,21 @@ fun WaveCircuitScreen() {
           audioOutConnected = telemetry.audioOutConnected,
           showScope = uiState.showScope,
           showKeyboard = uiState.showKeyboard,
-          onNewBlank = viewModel::newBlankCircuit,
+          onNewBlank = viewModel::requestNewBlankWithGuard,
           onOpenSaved = {
             viewModel.refreshSavedCircuits()
             showSavedSheet = true
           },
+          onImportWvc = viewModel::requestImportWvcWithGuard,
           onSave = { saveDialogMode = "save" },
           onSaveAs = { saveDialogMode = "save_as" },
+          onExportAudio = { showExportAudioDialog = true },
           onToggleAudio = viewModel::toggleAudioEngine,
           onToggleScope = viewModel::toggleScope,
           onToggleKeyboard = viewModel::toggleKeyboard,
           onOpenPresets = { showPresetsSheet = true },
           onOpenCustomAmpMaker = { showCustomAmpMaker = true },
+          onResetViewport = viewModel::resetViewport,
           onOpenAddModule = { showAddSheet = true },
         )
 
@@ -312,8 +348,13 @@ fun WaveCircuitScreen() {
             modifier = Modifier.widthIn(max = 620.dp),
           )
         } else if (selectedModule != null) {
+          val audioInCount = uiState.modules.count { it.type == ModuleType.AUDIO_IN }
+          val canDelete =
+            !selectedModule.type.isSingleton &&
+              (selectedModule.type != ModuleType.AUDIO_IN || audioInCount > 1)
           ModuleInspectorPanel(
             module = selectedModule,
+            canDeleteModule = canDelete,
             micPermissionGranted = uiState.micPermissionGranted,
             decodingFile = uiState.decodingFile,
             onRequestMicPermission = {
@@ -325,7 +366,11 @@ fun WaveCircuitScreen() {
                 arrayOf("audio/mpeg", "audio/wav", "audio/x-wav", "audio/*")
               )
             },
+            onLoadBuiltInSample = { sampleId ->
+              viewModel.loadBuiltInSampleForModule(selectedModule.id, sampleId)
+            },
             onRestartAudioFile = { viewModel.restartAudioFile(selectedModule.id) },
+            onExportAudio = { showExportAudioDialog = true },
             onUpdateParams = { transform ->
               viewModel.updateModuleParams(selectedModule.id, transform)
             },
@@ -343,6 +388,34 @@ fun WaveCircuitScreen() {
     }
   }
 
+  // Unsaved Changes Warning Dialog (New Blank, Open Saved, Import .wvc, Load Preset)
+  val pendingAction = uiState.pendingUnsavedAction
+  if (pendingAction != null && saveDialogMode == null) {
+    val actionLabel =
+      when (pendingAction) {
+        UnsavedAction.NewBlank -> "start a blank circuit"
+        is UnsavedAction.OpenSaved -> "open \"${pendingAction.fileName}\""
+        UnsavedAction.ImportWvc -> "import a .wvc circuit"
+        is UnsavedAction.LoadPreset -> "load preset \"${pendingAction.preset.name}\""
+      }
+    UnsavedChangesWarningDialog(
+      circuitName = uiState.activePresetName,
+      actionLabel = actionLabel,
+      onSaveAndContinue = {
+        continueUnsavedAfterSave = true
+        saveDialogMode = "save"
+      },
+      onDiscardAndContinue = {
+        continueUnsavedAfterSave = false
+        viewModel.confirmDiscardAndRunUnsavedAction()
+      },
+      onCancel = {
+        continueUnsavedAfterSave = false
+        viewModel.dismissUnsavedWarning()
+      },
+    )
+  }
+
   // Save / Save As / Overwrite Prompt Dialog
   if (saveDialogMode != null) {
     val isSaveAs = saveDialogMode == "save_as"
@@ -356,15 +429,69 @@ fun WaveCircuitScreen() {
       onDismiss = {
         viewModel.dismissOverwritePrompt()
         saveDialogMode = null
+        continueUnsavedAfterSave = false
       },
       onAttemptSave = { enteredName ->
         val savedImmediately = viewModel.requestSaveCircuit(enteredName, forceOverwrite = false)
         if (savedImmediately) {
           saveDialogMode = null
+          if (continueUnsavedAfterSave) {
+            continueUnsavedAfterSave = false
+            viewModel.continuePendingUnsavedActionAfterSave()
+          }
         }
       },
-      onConfirmOverwrite = viewModel::confirmOverwriteSave,
+      onConfirmOverwrite = {
+        viewModel.confirmOverwriteSave()
+        if (continueUnsavedAfterSave) {
+          continueUnsavedAfterSave = false
+          viewModel.continuePendingUnsavedActionAfterSave()
+        }
+      },
       onCancelOverwrite = viewModel::dismissOverwritePrompt,
+    )
+  }
+
+  // Export Audio Output (.wav) Dialog
+  if (showExportAudioDialog) {
+    ExportAudioDialog(
+      defaultFileName = uiState.activePresetName,
+      audioOutConnected = telemetry.audioOutConnected,
+      exporting = exportingAudio,
+      onDismiss = { showExportAudioDialog = false },
+      onDownloadWav = { fileName, durationSec ->
+        exportingAudio = true
+        scope.launch {
+          val wavBytes = withContext(Dispatchers.IO) { viewModel.renderWavExportBytes(durationSec) }
+          val savedName = AudioExporter.sanitizeWavFileName(fileName)
+          val downloaded =
+            withContext(Dispatchers.IO) {
+              AudioExporter.downloadWavToPublicDownloads(context, savedName, wavBytes)
+            }
+          exportingAudio = false
+          showExportAudioDialog = false
+          if (downloaded) {
+            viewModel.setStatusHint("Saved $savedName to Downloads/WaveCircuit")
+          } else {
+            pendingExportWavBytes = wavBytes
+            saveWavDocumentLauncher.launch(savedName)
+          }
+        }
+      },
+      onShareWav = { fileName, durationSec ->
+        exportingAudio = true
+        scope.launch {
+          val wavBytes = withContext(Dispatchers.IO) { viewModel.renderWavExportBytes(durationSec) }
+          val savedName = AudioExporter.sanitizeWavFileName(fileName)
+          val shared = AudioExporter.shareWavFile(context, savedName, wavBytes)
+          exportingAudio = false
+          showExportAudioDialog = false
+          if (!shared) {
+            pendingExportWavBytes = wavBytes
+            saveWavDocumentLauncher.launch(savedName)
+          }
+        }
+      },
     )
   }
 
@@ -374,9 +501,9 @@ fun WaveCircuitScreen() {
       savedCircuits = uiState.savedCircuits,
       activeFileName = uiState.currentSaveFileName,
       onDismiss = { showSavedSheet = false },
-      onNewBlank = viewModel::newBlankCircuit,
-      onImportWvc = { importWvcLauncher.launch(arrayOf("*/*")) },
-      onOpen = viewModel::openSavedCircuit,
+      onNewBlank = viewModel::requestNewBlankWithGuard,
+      onImportWvc = viewModel::requestImportWvcWithGuard,
+      onOpen = viewModel::requestOpenSavedWithGuard,
       onExportWvc = { fileName ->
         val shared = CircuitFileIo.shareWvcFile(context, storage, fileName)
         if (!shared) {
@@ -416,6 +543,7 @@ fun WaveCircuitScreen() {
       customAmps = uiState.customAmps,
       onDismiss = { showAddSheet = false },
       onSelectModule = viewModel::addModule,
+      onSelectVisualizerStyle = viewModel::addVisualizerWithStyle,
       onSelectCustomAmp = viewModel::addCustomAmpInstance,
       onOpenCustomAmpMaker = { showCustomAmpMaker = true },
     )
@@ -425,7 +553,7 @@ fun WaveCircuitScreen() {
     PresetsBottomSheet(
       activePresetName = uiState.activePresetName,
       onDismiss = { showPresetsSheet = false },
-      onSelectPreset = viewModel::loadPreset,
+      onSelectPreset = viewModel::requestLoadPresetWithGuard,
     )
   }
 }
@@ -440,15 +568,20 @@ private fun CompactTopStudioBar(
   showKeyboard: Boolean,
   onNewBlank: () -> Unit,
   onOpenSaved: () -> Unit,
+  onImportWvc: () -> Unit,
   onSave: () -> Unit,
   onSaveAs: () -> Unit,
+  onExportAudio: () -> Unit,
   onToggleAudio: () -> Unit,
   onToggleScope: () -> Unit,
   onToggleKeyboard: () -> Unit,
   onOpenPresets: () -> Unit,
   onOpenCustomAmpMaker: () -> Unit,
+  onResetViewport: () -> Unit,
   onOpenAddModule: () -> Unit,
 ) {
+  var studioMenuExpanded by remember { mutableStateOf(false) }
+
   Box(
     modifier =
       Modifier
@@ -459,12 +592,102 @@ private fun CompactTopStudioBar(
       verticalArrangement = Arrangement.spacedBy(5.dp),
       modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 6.dp),
     ) {
-      // Row 1: Circuit Name + File Operations (New Blank, Open, Save, Save As)
+      // Row 1: Clickable Studio Menu (≡) + Circuit Name + File Operations (New Blank, Open, Save, Save As)
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         modifier = Modifier.fillMaxWidth(),
       ) {
+        Box {
+          CompactToolIcon(
+            icon = Icons.Rounded.Menu,
+            contentDescription = "Studio Menu",
+            tint = InkPrimary,
+            fill = LabInset,
+            testTag = "studio_menu_button",
+            onClick = { studioMenuExpanded = true },
+          )
+          DropdownMenu(
+            expanded = studioMenuExpanded,
+            onDismissRequest = { studioMenuExpanded = false },
+            containerColor = LabSurfaceElevated,
+          ) {
+            DropdownMenuItem(
+              text = { Text("New Blank Circuit", color = InkPrimary) },
+              leadingIcon = { Icon(Icons.Rounded.NoteAdd, contentDescription = null, tint = InkPrimary) },
+              onClick = {
+                studioMenuExpanded = false
+                onNewBlank()
+              },
+            )
+            DropdownMenuItem(
+              text = { Text("Open Saved (.wvc)", color = InkPrimary) },
+              leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = PhosphorCyan) },
+              onClick = {
+                studioMenuExpanded = false
+                onOpenSaved()
+              },
+            )
+            DropdownMenuItem(
+              text = { Text("Save Circuit", color = InkPrimary) },
+              leadingIcon = { Icon(Icons.Rounded.Save, contentDescription = null, tint = PhosphorCyan) },
+              onClick = {
+                studioMenuExpanded = false
+                onSave()
+              },
+            )
+            DropdownMenuItem(
+              text = { Text("Save As Copy...", color = InkPrimary) },
+              leadingIcon = { Icon(Icons.Rounded.SaveAs, contentDescription = null, tint = InkSecondary) },
+              onClick = {
+                studioMenuExpanded = false
+                onSaveAs()
+              },
+            )
+            DropdownMenuItem(
+              text = { Text("Import .wvc File", color = InkPrimary) },
+              leadingIcon = { Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = SignalEmerald) },
+              onClick = {
+                studioMenuExpanded = false
+                onImportWvc()
+              },
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+              text = { Text("Export Audio Output (.wav)", color = SignalEmerald) },
+              leadingIcon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = SignalEmerald) },
+              onClick = {
+                studioMenuExpanded = false
+                onExportAudio()
+              },
+            )
+            DropdownMenuItem(
+              text = { Text("Circuit Presets", color = InkPrimary) },
+              leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null, tint = PhosphorCyan) },
+              onClick = {
+                studioMenuExpanded = false
+                onOpenPresets()
+              },
+            )
+            DropdownMenuItem(
+              text = { Text("Custom Amplifier Maker", color = InkPrimary) },
+              leadingIcon = { Icon(Icons.Rounded.Memory, contentDescription = null, tint = Color(0xFF4338CA)) },
+              onClick = {
+                studioMenuExpanded = false
+                onOpenCustomAmpMaker()
+              },
+            )
+            DropdownMenuItem(
+              text = { Text("Reset Canvas View", color = InkSecondary) },
+              leadingIcon = { Icon(Icons.Rounded.CenterFocusStrong, contentDescription = null, tint = InkSecondary) },
+              onClick = {
+                studioMenuExpanded = false
+                onResetViewport()
+              },
+            )
+          }
+        }
+
         Row(
           verticalAlignment = Alignment.CenterVertically,
           modifier =
@@ -524,17 +747,9 @@ private fun CompactTopStudioBar(
           testTag = "save_circuit_button",
           onClick = onSave,
         )
-        CompactToolIcon(
-          icon = Icons.Rounded.SaveAs,
-          contentDescription = "Save Circuit As",
-          tint = InkSecondary,
-          fill = LabInset,
-          testTag = "save_as_button",
-          onClick = onSaveAs,
-        )
       }
 
-      // Row 2: Live Audio Transport + Tools + Custom Amp Maker + Add Component
+      // Row 2: Live Audio Transport + Export WAV + Tools + Add Component
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -549,7 +764,17 @@ private fun CompactTopStudioBar(
           modifier = Modifier.weight(1f),
           onClick = onToggleAudio,
         )
-        Spacer(Modifier.width(5.dp))
+        Spacer(Modifier.width(4.dp))
+        CompactToolIcon(
+          icon = Icons.Rounded.GraphicEq,
+          contentDescription = "Export Audio WAV",
+          tint = SignalEmerald,
+          fill = SignalEmerald.copy(alpha = 0.12f),
+          testTag = "export_audio_button",
+          modifier = Modifier.weight(1f),
+          onClick = onExportAudio,
+        )
+        Spacer(Modifier.width(4.dp))
         CompactToolIcon(
           icon = Icons.AutoMirrored.Rounded.ShowChart,
           contentDescription = "Oscilloscope",
@@ -559,7 +784,7 @@ private fun CompactTopStudioBar(
           modifier = Modifier.weight(1f),
           onClick = onToggleScope,
         )
-        Spacer(Modifier.width(5.dp))
+        Spacer(Modifier.width(4.dp))
         CompactToolIcon(
           icon = Icons.Rounded.Piano,
           contentDescription = "Keyboard",
@@ -569,7 +794,7 @@ private fun CompactTopStudioBar(
           modifier = Modifier.weight(1f),
           onClick = onToggleKeyboard,
         )
-        Spacer(Modifier.width(5.dp))
+        Spacer(Modifier.width(4.dp))
         CompactToolIcon(
           icon = Icons.Rounded.Tune,
           contentDescription = "Presets",
@@ -579,7 +804,7 @@ private fun CompactTopStudioBar(
           modifier = Modifier.weight(1f),
           onClick = onOpenPresets,
         )
-        Spacer(Modifier.width(5.dp))
+        Spacer(Modifier.width(4.dp))
         CompactToolIcon(
           icon = Icons.Rounded.Memory,
           contentDescription = "Custom Amp Maker",
@@ -589,7 +814,7 @@ private fun CompactTopStudioBar(
           modifier = Modifier.weight(1f),
           onClick = onOpenCustomAmpMaker,
         )
-        Spacer(Modifier.width(5.dp))
+        Spacer(Modifier.width(4.dp))
         CompactToolIcon(
           icon = Icons.Rounded.Add,
           contentDescription = "Add Part",

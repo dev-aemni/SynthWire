@@ -13,7 +13,12 @@ import androidx.core.content.FileProvider
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+import kotlin.math.roundToInt
 
 @Immutable
 data class SavedCircuitSummary(
@@ -24,8 +29,17 @@ data class SavedCircuitSummary(
   val updatedAtMs: Long,
 )
 
+data class EmbeddedAudioClip(
+  val moduleId: String,
+  val fileName: String,
+  val sampleRate: Int = 44100,
+  val sampleCount: Int = 0,
+  val samplePresetId: String = "",
+  val pcm16GzipBase64: String = "",
+)
+
 data class SavedCircuitDocument(
-  val version: Int = 1,
+  val version: Int = 2,
   val name: String,
   val updatedAtMs: Long = System.currentTimeMillis(),
   val panX: Float = 20f,
@@ -34,10 +48,11 @@ data class SavedCircuitDocument(
   val modules: List<SynthModule> = emptyList(),
   val wires: List<WireConnection> = emptyList(),
   val customAmps: List<CustomAmpDefinition> = emptyList(),
+  val embeddedAudioFiles: Map<String, EmbeddedAudioClip> = emptyMap(),
 )
 
 data class WorkspaceAutosaveDocument(
-  val version: Int = 1,
+  val version: Int = 2,
   val currentSaveFileName: String? = null,
   val activeCircuitName: String = "Amplifier Machine Rig",
   val selectedModuleId: String? = null,
@@ -50,7 +65,129 @@ data class WorkspaceAutosaveDocument(
   val modules: List<SynthModule> = emptyList(),
   val wires: List<WireConnection> = emptyList(),
   val customAmps: List<CustomAmpDefinition> = emptyList(),
+  val embeddedAudioFiles: Map<String, EmbeddedAudioClip> = emptyMap(),
 )
+
+object EmbeddedAudioCodec {
+  private const val MAX_RAW_SAMPLES = 44100 * 30 // cap ultra-long files for fast JSON I/O
+
+  fun encodeClip(
+    moduleId: String,
+    fileName: String,
+    samples: FloatArray,
+    samplePresetId: String = "",
+  ): EmbeddedAudioClip {
+    if (samplePresetId.isNotBlank() && BuiltInSamples.findInfo(samplePresetId) != null) {
+      return EmbeddedAudioClip(
+        moduleId = moduleId,
+        fileName = fileName,
+        sampleRate = BuiltInSamples.SAMPLE_RATE,
+        sampleCount = samples.size,
+        samplePresetId = samplePresetId,
+        pcm16GzipBase64 = "",
+      )
+    }
+    val step = if (samples.size > MAX_RAW_SAMPLES) 2 else 1
+    val effectiveRate = AudioCircuitEngine.SAMPLE_RATE / step
+    val len = (samples.size / step).coerceAtMost(MAX_RAW_SAMPLES)
+    val pcmBytes = ByteArray(len * 2)
+    var bIdx = 0
+    for (i in 0 until len) {
+      val s = samples[i * step].coerceIn(-1f, 1f)
+      val v = (s * 32767f).roundToInt().coerceIn(-32768, 32767)
+      pcmBytes[bIdx++] = (v and 0xFF).toByte()
+      pcmBytes[bIdx++] = ((v ushr 8) and 0xFF).toByte()
+    }
+    val gzOut = ByteArrayOutputStream()
+    GZIPOutputStream(gzOut).use { it.write(pcmBytes) }
+    val b64 = encodeBase64(gzOut.toByteArray())
+    return EmbeddedAudioClip(
+      moduleId = moduleId,
+      fileName = fileName,
+      sampleRate = effectiveRate,
+      sampleCount = len,
+      samplePresetId = "",
+      pcm16GzipBase64 = b64,
+    )
+  }
+
+  fun decodeClip(clip: EmbeddedAudioClip): FloatArray? {
+    if (clip.samplePresetId.isNotBlank()) {
+      return BuiltInSamples.generateSamples(clip.samplePresetId)
+    }
+    if (clip.pcm16GzipBase64.isBlank()) return null
+    return try {
+      val compressed = decodeBase64(clip.pcm16GzipBase64)
+      val pcmBytes = GZIPInputStream(ByteArrayInputStream(compressed)).use { it.readBytes() }
+      val rawCount = pcmBytes.size / 2
+      if (rawCount <= 0) return null
+      val decoded = FloatArray(rawCount)
+      for (i in 0 until rawCount) {
+        val lo = pcmBytes[i * 2].toInt() and 0xFF
+        val hi = pcmBytes[i * 2 + 1].toInt()
+        val s16 = (hi shl 8) or lo
+        decoded[i] = (s16 / 32768f).coerceIn(-1f, 1f)
+      }
+      // If saved downsampled at 22050 Hz, linearly upsample 2x back to 44100 Hz
+      if (clip.sampleRate in 1000..30000) {
+        val up = FloatArray(rawCount * 2)
+        for (i in 0 until rawCount) {
+          val a = decoded[i]
+          val b = if (i + 1 < rawCount) decoded[i + 1] else a
+          up[i * 2] = a
+          up[i * 2 + 1] = (a + b) * 0.5f
+        }
+        up
+      } else {
+        decoded
+      }
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  private const val B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+  private fun encodeBase64(bytes: ByteArray): String {
+    val sb = StringBuilder(((bytes.size + 2) / 3) * 4)
+    var i = 0
+    while (i < bytes.size) {
+      val b0 = bytes[i].toInt() and 0xFF
+      val hasB1 = i + 1 < bytes.size
+      val hasB2 = i + 2 < bytes.size
+      val b1 = if (hasB1) bytes[i + 1].toInt() and 0xFF else 0
+      val b2 = if (hasB2) bytes[i + 2].toInt() and 0xFF else 0
+      val triple = (b0 shl 16) or (b1 shl 8) or b2
+      sb.append(B64_CHARS[(triple ushr 18) and 0x3F])
+      sb.append(B64_CHARS[(triple ushr 12) and 0x3F])
+      sb.append(if (hasB1) B64_CHARS[(triple ushr 6) and 0x3F] else '=')
+      sb.append(if (hasB2) B64_CHARS[triple and 0x3F] else '=')
+      i += 3
+    }
+    return sb.toString()
+  }
+
+  private fun decodeBase64(input: String): ByteArray {
+    val clean = input.filter { !it.isWhitespace() }
+    val out = ByteArrayOutputStream((clean.length * 3) / 4)
+    var i = 0
+    while (i + 3 < clean.length) {
+      val c0 = B64_CHARS.indexOf(clean[i])
+      val c1 = B64_CHARS.indexOf(clean[i + 1])
+      val c2Char = clean[i + 2]
+      val c3Char = clean[i + 3]
+      val c2 = if (c2Char == '=') 0 else B64_CHARS.indexOf(c2Char)
+      val c3 = if (c3Char == '=') 0 else B64_CHARS.indexOf(c3Char)
+      if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) break
+      val triple = (c0 shl 18) or (c1 shl 12) or (c2 shl 6) or c3
+      out.write((triple ushr 16) and 0xFF)
+      if (c2Char != '=') out.write((triple ushr 8) and 0xFF)
+      if (c3Char != '=') out.write(triple and 0xFF)
+      i += 4
+    }
+    return out.toByteArray()
+  }
+}
 
 /**
  * Stores `.wvc` circuits inside app-private storage (`filesDir/circuits/`),

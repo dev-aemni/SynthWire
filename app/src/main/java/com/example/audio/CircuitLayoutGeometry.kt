@@ -22,8 +22,18 @@ object CircuitGeometry {
 
   fun nodeWidthDp(module: SynthModule): Float =
     when (module.type) {
-      ModuleType.AMPLIFIER_MACHINE, ModuleType.CUSTOM_AMP -> AMP_WIDTH_DP
+      ModuleType.AMPLIFIER_MACHINE, ModuleType.CUSTOM_AMP, ModuleType.SUBWOOFER -> AMP_WIDTH_DP
       else -> NODE_WIDTH_DP
+    }
+
+  fun visualCanvasHeightDp(module: SynthModule): Float =
+    when (module.type) {
+      ModuleType.WOOFER -> 102f
+      ModuleType.SUBWOOFER -> 122f
+      ModuleType.VISUALIZER ->
+        if (module.params.visualizerStyle == VisualizerStyle.LED_5_VERT) 118f else 68f
+      ModuleType.LED_DIODE, ModuleType.SWITCH_SPDT -> 32f
+      else -> 0f
     }
 
   fun nodeHeightDp(module: SynthModule): Float {
@@ -31,7 +41,7 @@ object CircuitGeometry {
     val inputs = ports.count { it.direction == PortDirection.INPUT }
     val outputs = ports.count { it.direction == PortDirection.OUTPUT }
     val rows = max(1, max(inputs, outputs))
-    return HEADER_HEIGHT_DP + SUMMARY_HEIGHT_DP + rows * PORT_ROW_HEIGHT_DP + BOTTOM_PAD_DP
+    return HEADER_HEIGHT_DP + SUMMARY_HEIGHT_DP + visualCanvasHeightDp(module) + rows * PORT_ROW_HEIGHT_DP + BOTTOM_PAD_DP
   }
 
   fun portLocalOffsetDp(module: SynthModule, portId: String): Offset? {
@@ -41,7 +51,12 @@ object CircuitGeometry {
     val index = sameSide.indexOfFirst { it.id == portId }
     if (index < 0) return null
     val x = if (port.direction == PortDirection.INPUT) 0f else nodeWidthDp(module)
-    val y = HEADER_HEIGHT_DP + SUMMARY_HEIGHT_DP + index * PORT_ROW_HEIGHT_DP + PORT_ROW_HEIGHT_DP * 0.5f
+    val y =
+      HEADER_HEIGHT_DP +
+        SUMMARY_HEIGHT_DP +
+        visualCanvasHeightDp(module) +
+        index * PORT_ROW_HEIGHT_DP +
+        PORT_ROW_HEIGHT_DP * 0.5f
     return Offset(x, y)
   }
 
@@ -70,6 +85,14 @@ object CircuitGeometry {
         return Color(customArgb.toInt())
       }
     }
+    if (module.type == ModuleType.LED_DIODE) {
+      return when (module.params.ledColor) {
+        LedColorChoice.EMERALD -> SignalEmerald
+        LedColorChoice.AMBER -> SignalAmber
+        LedColorChoice.CYAN -> PhosphorCyan
+        LedColorChoice.CRIMSON -> SignalMagenta
+      }
+    }
     return accentColorFor(module.type)
   }
 
@@ -82,8 +105,12 @@ object CircuitGeometry {
       ModuleType.CLASS_D_AMP -> Color(0xFF0284C7)       // Cool Switching Blue
       ModuleType.FUZZ_AMP -> Color(0xFFBE123C)          // Crimson Stack
       ModuleType.BRIDGE_AMP -> Color(0xFF0F766E)        // Balanced Teal
+      ModuleType.OPAMP -> Color(0xFF1D4ED8)             // Precision IC Blue
       ModuleType.CUSTOM_AMP -> Color(0xFF4338CA)        // SubCircuit Indigo
       ModuleType.PITCH_SHIFTER -> Color(0xFF7C3AED)     // Violet Pitch
+      ModuleType.WOOFER -> Color(0xFF334155)            // Acoustic Slate
+      ModuleType.SUBWOOFER -> Color(0xFF1E293B)         // Deep Bass Charcoal
+      ModuleType.VISUALIZER -> Color(0xFF0EA5E9)        // Prism Telemetry Blue
       ModuleType.SIGNAL_SPLITTER -> Color(0xFF0D9488)   // Splitter Jade
       ModuleType.AUDIO_FILE -> Color(0xFF0F766E)
       ModuleType.AC_GENERATOR -> Color(0xFF0284C7)
@@ -98,6 +125,9 @@ object CircuitGeometry {
       ModuleType.INDUCTOR -> Color(0xFF7E22CE)
       ModuleType.NPN_TRANSISTOR -> SignalViolet
       ModuleType.DIODE_CLIPPER -> Color(0xFFD97706)
+      ModuleType.ZENER_DIODE -> Color(0xFFB91C1C)
+      ModuleType.LED_DIODE -> SignalEmerald
+      ModuleType.SWITCH_SPDT -> Color(0xFF0F766E)
       ModuleType.TRANSFORMER -> Color(0xFF0369A1)
       ModuleType.SPEAKER_CAB -> Color(0xFF4F46E5)
       ModuleType.FILTER -> SignalViolet
@@ -105,6 +135,8 @@ object CircuitGeometry {
       ModuleType.TREBLE -> SignalBlue
       ModuleType.MIXER -> Color(0xFF0891B2)
       ModuleType.DELAY -> Color(0xFF6D28D9)
+      ModuleType.BITCRUSHER -> Color(0xFFE11D48)
+      ModuleType.NOISE_GATE -> Color(0xFF475569)
     }
 
   fun cardSurfaceColorFor(module: SynthModule, selected: Boolean): Color {
@@ -125,15 +157,16 @@ object CircuitGeometry {
   fun cardSurfaceColorFor(type: ModuleType, selected: Boolean): Color {
     val base =
       when (type) {
-        ModuleType.AUDIO_IN -> Color(0xFFE7F5EE)
-        ModuleType.AUDIO_OUT -> Color(0xFFFBEAF0)
+        ModuleType.AUDIO_IN, ModuleType.LED_DIODE -> Color(0xFFE7F5EE)
+        ModuleType.AUDIO_OUT, ModuleType.BITCRUSHER -> Color(0xFFFBEAF0)
         ModuleType.AMPLIFIER_MACHINE -> Color(0xFFF6EFE2)
         ModuleType.CLASS_A_AMP -> Color(0xFFFBEDE6)
-        ModuleType.CLASS_D_AMP -> Color(0xFFE6F3FA)
-        ModuleType.FUZZ_AMP -> Color(0xFFFCE9EE)
-        ModuleType.BRIDGE_AMP -> Color(0xFFE6F4F1)
-        ModuleType.CUSTOM_AMP -> Color(0xFFECEEFB)
+        ModuleType.CLASS_D_AMP, ModuleType.VISUALIZER -> Color(0xFFE6F3FA)
+        ModuleType.FUZZ_AMP, ModuleType.ZENER_DIODE -> Color(0xFFFCE9EE)
+        ModuleType.BRIDGE_AMP, ModuleType.SWITCH_SPDT -> Color(0xFFE6F4F1)
+        ModuleType.OPAMP, ModuleType.CUSTOM_AMP -> Color(0xFFECEEFB)
         ModuleType.PITCH_SHIFTER -> Color(0xFFF2ECFA)
+        ModuleType.WOOFER, ModuleType.SUBWOOFER, ModuleType.NOISE_GATE -> Color(0xFFEAEFF5)
         ModuleType.SIGNAL_SPLITTER -> Color(0xFFE7F5F3)
         ModuleType.AUDIO_FILE -> Color(0xFFE6F4F2)
         ModuleType.AC_GENERATOR, ModuleType.OSCILLATOR -> Color(0xFFE6F3F8)
@@ -173,7 +206,7 @@ fun formatModuleSummary(module: SynthModule): String {
   return when (module.type) {
     ModuleType.AUDIO_IN ->
       if (p.inputSource == InputSourceMode.AUDIO_FILE) {
-        p.fileName.ifBlank { "Pick MP3/WAV" }
+        p.fileName.ifBlank { "Pick Sample / MP3" }
       } else {
         "${p.inputSource.label} • ${(p.inputGain * 100).toInt()}%"
       }
@@ -187,6 +220,7 @@ fun formatModuleSummary(module: SynthModule): String {
     ModuleType.CLASS_D_AMP -> "Class-D • B:${p.ampBassDb.toInt()} T:${p.ampTrebleDb.toInt()} ${(p.ampMasterVol * 100).toInt()}%"
     ModuleType.FUZZ_AMP -> "Fuzz ${"%.1f".format(p.driveGain)}x • Bite ${(p.fuzzBite * 100).toInt()}%"
     ModuleType.BRIDGE_AMP -> "BTL ${"%.1f".format(p.preampGain)}x • Vol ${(p.ampMasterVol * 100).toInt()}%"
+    ModuleType.OPAMP -> "${if (p.opAmpInverting) "Inv" else "Diff"} • ${"%.1f".format(p.preampGain)}x"
     ModuleType.CUSTOM_AMP -> {
       val stages = p.customAmpDef?.internalModules?.size ?: 0
       "${stages} stg • ${(p.ampMasterVol * 100).toInt()}% Drv ${"%.1f".format(p.driveGain)}x"
@@ -196,6 +230,9 @@ fun formatModuleSummary(module: SynthModule): String {
       val s = if (st > 0) "+${st}st" else "${st}st"
       "$s (${p.pitchCents.toInt()}ct) • Mix ${(p.pitchMix * 100).toInt()}%"
     }
+    ModuleType.WOOFER -> "${p.wooferInches}\" Driver • Res ${p.cabResonanceHz.toInt()}Hz"
+    ModuleType.SUBWOOFER -> "${p.wooferInches}\" Sub • ${p.subTuningHz.toInt()}Hz +${p.ampBassDb.toInt()}dB"
+    ModuleType.VISUALIZER -> "${p.visualizerStyle.label} • ${"%.1f".format(p.visualizerSensitivity)}x"
     ModuleType.SIGNAL_SPLITTER ->
       when (p.splitterMode) {
         SplitterMode.PARALLEL -> "1→2 • ${(p.splitGain1 * 100).toInt()}% / ${(p.splitGain2 * 100).toInt()}%"
@@ -204,7 +241,7 @@ fun formatModuleSummary(module: SynthModule): String {
         SplitterMode.PHASE_SPLIT -> "Phase +Out / -Out"
       }
     ModuleType.AUDIO_FILE ->
-      if (p.fileName.isBlank()) "Load MP3 / WAV"
+      if (p.fileName.isBlank()) "Pick MP3 / Sample"
       else "${p.fileName.take(12)} • ${"%.1f".format(p.fileSpeed)}x"
     ModuleType.AC_GENERATOR ->
       "AC ${p.waveform.label} • ${if (p.frequencyHz >= 1000f) "${"%.1f".format(p.frequencyHz / 1000f)}k" else "${p.frequencyHz.toInt()}"}Hz"
@@ -224,6 +261,9 @@ fun formatModuleSummary(module: SynthModule): String {
     ModuleType.NPN_TRANSISTOR ->
       "β=${p.transistorBeta.toInt()} • Vb=${"%.2f".format(p.baseBias)}V"
     ModuleType.DIODE_CLIPPER -> "${p.diodeType.label.substringBefore(" ")} • ${"%.1f".format(p.driveGain)}x"
+    ModuleType.ZENER_DIODE -> "Vz=${"%.2f".format(p.zenerThreshold)}V • ${"%.1f".format(p.driveGain)}x"
+    ModuleType.LED_DIODE -> "${p.ledColor.label} LED • ${"%.1f".format(p.driveGain)}x"
+    ModuleType.SWITCH_SPDT -> "Switch: ${p.switchMode.label}"
     ModuleType.TRANSFORMER -> "1:${"%.1f".format(p.transformerRatio)} Step-Up"
     ModuleType.SPEAKER_CAB -> "${p.cabResonanceHz.toInt()}Hz–${"%.1f".format(p.cabBrightness / 1000f)}k"
     ModuleType.FILTER -> "${p.filterMode.label} • ${p.cutoffHz.toInt()}Hz Q:${"%.1f".format(p.resonance)}"
@@ -231,5 +271,7 @@ fun formatModuleSummary(module: SynthModule): String {
     ModuleType.TREBLE -> "${if (p.eqGainDb >= 0) "+" else ""}${"%.1f".format(p.eqGainDb)} dB @ ${"%.1f".format(p.eqFreqHz / 1000f)}k"
     ModuleType.MIXER -> "${p.mixerChannels}ch Mix • ${(p.ampMasterVol * 100).toInt()}%"
     ModuleType.DELAY -> "${p.delayMs.toInt()}ms • FB ${(p.delayFeedback * 100).toInt()}%"
+    ModuleType.BITCRUSHER -> "${p.bitDepth}-bit • ${44 / p.downsampleFactor.coerceAtLeast(1)}kHz"
+    ModuleType.NOISE_GATE -> "Thresh ${(p.gateThreshold * 100).toInt()}%"
   }
 }

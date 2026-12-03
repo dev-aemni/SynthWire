@@ -20,8 +20,11 @@ import kotlinx.coroutines.flow.asStateFlow
 data class AudioTelemetry(
   val waveform: FloatArray = FloatArray(160),
   val moduleLevels: Map<String, Float> = emptyMap(),
+  val modulePeaks: Map<String, Float> = emptyMap(),
+  val moduleWaveforms: Map<String, FloatArray> = emptyMap(),
   val wireLevels: Map<String, Float> = emptyMap(),
   val outputPeak: Float = 0f,
+  val beatPulse: Float = 0f,
   val isRunning: Boolean = false,
   val micActive: Boolean = false,
   val audioOutConnected: Boolean = false,
@@ -62,6 +65,14 @@ internal class DspGraphRunner(
   private val diodeClippers = ConcurrentHashMap<String, DiodeClipperDsp>()
   private val transformers = ConcurrentHashMap<String, TransformerDsp>()
   private val speakerCabs = ConcurrentHashMap<String, SpeakerCabDsp>()
+  private val woofers = ConcurrentHashMap<String, WooferDsp>()
+  private val subwoofers = ConcurrentHashMap<String, SubwooferDsp>()
+  private val opAmps = ConcurrentHashMap<String, OpAmpDsp>()
+  private val zenerDiodes = ConcurrentHashMap<String, ZenerDiodeDsp>()
+  private val ledDiodes = ConcurrentHashMap<String, LedDiodeDsp>()
+  private val spdtSwitches = ConcurrentHashMap<String, SwitchSpdtDsp>()
+  private val bitcrushers = ConcurrentHashMap<String, BitcrusherDsp>()
+  private val noiseGates = ConcurrentHashMap<String, NoiseGateDsp>()
   private val filePlayers = ConcurrentHashMap<String, AudioFilePlayerDsp>()
   private val filters = ConcurrentHashMap<String, BiquadDsp>()
   private val delays = ConcurrentHashMap<String, DelayDsp>()
@@ -79,6 +90,7 @@ internal class DspGraphRunner(
     classDAmps.keys.retainAll(activeIds)
     fuzzAmps.keys.retainAll(activeIds)
     bridgeAmps.keys.retainAll(activeIds)
+    opAmps.keys.retainAll(activeIds)
     pitchShifters.keys.retainAll(activeIds)
     splitters.keys.retainAll(activeIds)
     subCircuits.keys.retainAll(activeIds)
@@ -90,11 +102,18 @@ internal class DspGraphRunner(
     inductors.keys.retainAll(activeIds)
     npnTransistors.keys.retainAll(activeIds)
     diodeClippers.keys.retainAll(activeIds)
+    zenerDiodes.keys.retainAll(activeIds)
+    ledDiodes.keys.retainAll(activeIds)
+    spdtSwitches.keys.retainAll(activeIds)
     transformers.keys.retainAll(activeIds)
     speakerCabs.keys.retainAll(activeIds)
+    woofers.keys.retainAll(activeIds)
+    subwoofers.keys.retainAll(activeIds)
     filePlayers.keys.retainAll(activeIds)
     filters.keys.retainAll(activeIds)
     delays.keys.retainAll(activeIds)
+    bitcrushers.keys.retainAll(activeIds)
+    noiseGates.keys.retainAll(activeIds)
     audioInputs.keys.retainAll(activeIds)
   }
 
@@ -227,6 +246,14 @@ internal class DspGraphRunner(
           portValues["${module.id}:inv_out"] = outs.invOut
           recordEnergy(outs.btlOut)
         }
+        ModuleType.OPAMP -> {
+          val dsp = opAmps.getOrPut(module.id) { OpAmpDsp() }
+          val (inPos, _) = sumPort("in_pos")
+          val (inNeg, _) = sumPort("in_neg")
+          val out = dsp.process(params, inPos, inNeg)
+          portValues["${module.id}:out"] = out
+          recordEnergy(out)
+        }
         ModuleType.CUSTOM_AMP -> {
           val def = params.customAmpDef
           if (def == null || depth >= 3) {
@@ -260,6 +287,27 @@ internal class DspGraphRunner(
           val out = dsp.process(params, audIn, cv)
           portValues["${module.id}:out"] = out
           recordEnergy(out)
+        }
+        ModuleType.WOOFER -> {
+          val dsp = woofers.getOrPut(module.id) { WooferDsp(sampleRate) }
+          val (audIn, _) = sumPort("in")
+          val out = dsp.process(params, audIn)
+          portValues["${module.id}:out"] = out
+          recordEnergy(out)
+        }
+        ModuleType.SUBWOOFER -> {
+          val dsp = subwoofers.getOrPut(module.id) { SubwooferDsp(sampleRate) }
+          val (audIn, _) = sumPort("in")
+          val out = dsp.process(params, audIn)
+          portValues["${module.id}:out"] = out
+          recordEnergy(out)
+        }
+        ModuleType.VISUALIZER -> {
+          val (audIn, _) = sumPort("in")
+          portValues["${module.id}:out"] = audIn
+          val beatGate = if (abs(audIn) * params.visualizerSensitivity > 0.35f) 1f else 0f
+          portValues["${module.id}:beat"] = beatGate
+          recordEnergy(audIn)
         }
         ModuleType.SIGNAL_SPLITTER -> {
           val dsp = splitters.getOrPut(module.id) { SignalSplitterDsp(sampleRate) }
@@ -356,6 +404,27 @@ internal class DspGraphRunner(
           portValues["${module.id}:out"] = out
           recordEnergy(out)
         }
+        ModuleType.ZENER_DIODE -> {
+          val dsp = zenerDiodes.getOrPut(module.id) { ZenerDiodeDsp() }
+          val (audIn, _) = sumPort("in")
+          val out = dsp.process(params, audIn)
+          portValues["${module.id}:out"] = out
+          recordEnergy(out)
+        }
+        ModuleType.LED_DIODE -> {
+          val dsp = ledDiodes.getOrPut(module.id) { LedDiodeDsp() }
+          val (audIn, _) = sumPort("in")
+          val out = dsp.process(params, audIn)
+          portValues["${module.id}:out"] = out
+          recordEnergy(out)
+        }
+        ModuleType.SWITCH_SPDT -> {
+          val dsp = spdtSwitches.getOrPut(module.id) { SwitchSpdtDsp() }
+          val (audIn, _) = sumPort("in")
+          val out = dsp.process(params, audIn)
+          portValues["${module.id}:out"] = out
+          recordEnergy(out)
+        }
         ModuleType.TRANSFORMER -> {
           val dsp = transformers.getOrPut(module.id) { TransformerDsp(sampleRate) }
           val (audIn, _) = sumPort("in")
@@ -427,6 +496,20 @@ internal class DspGraphRunner(
         }
         ModuleType.DELAY -> {
           val dsp = delays.getOrPut(module.id) { DelayDsp(sampleRate) }
+          val (audIn, _) = sumPort("in")
+          val out = dsp.process(params, audIn)
+          portValues["${module.id}:out"] = out
+          recordEnergy(out)
+        }
+        ModuleType.BITCRUSHER -> {
+          val dsp = bitcrushers.getOrPut(module.id) { BitcrusherDsp() }
+          val (audIn, _) = sumPort("in")
+          val out = dsp.process(params, audIn)
+          portValues["${module.id}:out"] = out
+          recordEnergy(out)
+        }
+        ModuleType.NOISE_GATE -> {
+          val dsp = noiseGates.getOrPut(module.id) { NoiseGateDsp(sampleRate) }
           val (audIn, _) = sumPort("in")
           val out = dsp.process(params, audIn)
           portValues["${module.id}:out"] = out
@@ -633,14 +716,71 @@ class AudioCircuitEngine {
   private var lastTelemetryMs = 0L
   private val scopeBuffer = FloatArray(SCOPE_SIZE)
   private var scopeWriteIdx = 0
+  private val modulePeakHold = ConcurrentHashMap<String, Float>()
+  private val visualizerScopes = ConcurrentHashMap<String, FloatArray>()
+  private var smoothedBeatAvg = 0.05f
+  private var beatPulseHold = 0f
 
   fun setAudioFileBuffer(moduleId: String, samples: FloatArray) {
     audioFileBuffers[moduleId] = samples
     runner.resetAudioFile(moduleId)
   }
 
+  fun snapshotAudioFileBuffers(): Map<String, FloatArray> = HashMap(audioFileBuffers)
+
+  fun getAudioFileBuffer(moduleId: String): FloatArray? = audioFileBuffers[moduleId]
+
   fun restartAudioFile(moduleId: String) {
     runner.resetAudioFile(moduleId)
+  }
+
+  fun renderOfflineWavSamples(
+    modules: List<SynthModule>,
+    wires: List<WireConnection>,
+    durationSec: Float = 6f,
+  ): FloatArray {
+    val clampedSec = durationSec.coerceIn(1f, 30f)
+    val totalSamples = (SAMPLE_RATE * clampedSec).toInt()
+    val out = FloatArray(totalSamples)
+    val offlineRunner = DspGraphRunner(SAMPLE_RATE.toFloat(), depth = 0)
+    val graph = DspGraphRunner.compileGraph(modules, wires)
+    val paramsMap = HashMap<String, ModuleParams>(modules.size)
+    val pulses = HashMap<String, Boolean>()
+    var ampSpeedMult = 1f
+    var hasLoadedFile = false
+    for (m in modules) {
+      paramsMap[m.id] = m.params
+      if (m.type == ModuleType.AMPLIFIER_MACHINE) {
+        ampSpeedMult = m.params.ampSpeed
+      }
+      if (m.type == ModuleType.ENVELOPE) {
+        pulses[m.id] = true
+      }
+      if ((m.type == ModuleType.AUDIO_FILE ||
+          (m.type == ModuleType.AUDIO_IN && m.params.inputSource == InputSourceMode.AUDIO_FILE)) &&
+        audioFileBuffers.containsKey(m.id)
+      ) {
+        hasLoadedFile = true
+      }
+    }
+    val localBuffers = snapshotAudioFileBuffers()
+    val fadeLen = 660
+    for (i in 0 until totalSamples) {
+      val eval =
+        offlineRunner.evaluateSample(
+          graph = graph,
+          latestParams = paramsMap,
+          micSample = 0f,
+          audioFileBuffers = localBuffers,
+          pendingPulses = pulses,
+          ampSpeedMult = ampSpeedMult,
+          hasLoadedFile = hasLoadedFile,
+        )
+      val fadeIn = if (i < fadeLen) i / fadeLen.toFloat() else 1f
+      val fadeOut = if (i > totalSamples - fadeLen) (totalSamples - i) / fadeLen.toFloat() else 1f
+      out[i] = (tanh(eval.masterOutSample.toDouble()).toFloat() * fadeIn * fadeOut).coerceIn(-1f, 1f)
+    }
+    return out
   }
 
   fun updateCircuit(modules: List<SynthModule>, wires: List<WireConnection>) {
@@ -874,6 +1014,16 @@ class AudioCircuitEngine {
             scopeBuffer[scopeWriteIdx] = finalOut
             scopeWriteIdx = (scopeWriteIdx + 1) % SCOPE_SIZE
           }
+          if ((sampleIdx and 3) == 0) {
+            for (m in graph.modulesInOrder) {
+              if (m.type == ModuleType.VISUALIZER) {
+                val arr = visualizerScopes.getOrPut(m.id) { FloatArray(64) }
+                val sig = runner.portValues["${m.id}:out"] ?: 0f
+                // Shift 1 step cheaply or store ring? Ring with shifted copy on telemetry is nicer; write at (sampleIdx shr 2)
+                arr[(sampleIdx shr 2) % 64] = sig
+              }
+            }
+          }
         }
 
         track.write(outBlock, 0, BLOCK_SIZE, AudioTrack.WRITE_BLOCKING)
@@ -887,19 +1037,41 @@ class AudioCircuitEngine {
             orderedScope[i] = scopeBuffer[(start + i) % SCOPE_SIZE]
           }
           val modRms = HashMap<String, Float>(moduleEnergy.size)
+          val modPeaks = HashMap<String, Float>(moduleEnergy.size)
           for ((k, v) in moduleEnergy) {
-            modRms[k] = sqrt(v / BLOCK_SIZE).coerceIn(0f, 1.5f)
+            val rms = sqrt(v / BLOCK_SIZE).coerceIn(0f, 1.5f)
+            modRms[k] = rms
+            val prevPeak = modulePeakHold[k] ?: 0f
+            val nextPeak = if (rms >= prevPeak) rms else (prevPeak * 0.86f).coerceAtLeast(rms)
+            modulePeakHold[k] = nextPeak
+            modPeaks[k] = nextPeak
           }
+          modulePeakHold.keys.retainAll(moduleEnergy.keys)
+          visualizerScopes.keys.retainAll(moduleEnergy.keys)
+
           val wireRms = HashMap<String, Float>(wireEnergy.size)
           for ((k, v) in wireEnergy) {
             wireRms[k] = sqrt(v / BLOCK_SIZE).coerceIn(0f, 1.5f)
           }
+
+          smoothedBeatAvg = smoothedBeatAvg * 0.90f + blockPeak * 0.10f
+          val transient = ((blockPeak - smoothedBeatAvg * 1.15f) * 3.4f).coerceIn(0f, 1f)
+          beatPulseHold = maxOf(transient, beatPulseHold * 0.80f)
+
+          val visWaves = HashMap<String, FloatArray>(visualizerScopes.size)
+          for ((k, arr) in visualizerScopes) {
+            visWaves[k] = arr.copyOf()
+          }
+
           _telemetry.value =
             AudioTelemetry(
               waveform = orderedScope,
               moduleLevels = modRms,
+              modulePeaks = modPeaks,
+              moduleWaveforms = visWaves,
               wireLevels = wireRms,
               outputPeak = blockPeak,
+              beatPulse = beatPulseHold,
               isRunning = true,
               micActive = micEnabled.get(),
               audioOutConnected = outConnected,

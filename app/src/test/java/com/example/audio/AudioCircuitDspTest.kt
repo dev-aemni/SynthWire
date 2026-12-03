@@ -355,4 +355,119 @@ class AudioCircuitDspTest {
       tempDir.deleteRecursively()
     }
   }
+
+  @Test
+  fun woofersOpAmpZenerLedSwitchBitcrusherAndGateProcessAudioCorrectly() {
+    val sr = 44100f
+    val woofer = WooferDsp(sr)
+    val sub = SubwooferDsp(sr)
+    val opAmp = OpAmpDsp()
+    val zener = ZenerDiodeDsp()
+    val led = LedDiodeDsp()
+    val sw = SwitchSpdtDsp()
+    val crusher = BitcrusherDsp()
+    val gate = NoiseGateDsp(sr)
+
+    assertEquals(0f, sw.process(ModuleParams(switchMode = SwitchMode.MUTE), 0.7f), 0.0001f)
+    assertEquals(0.7f, sw.process(ModuleParams(switchMode = SwitchMode.PASS), 0.7f), 0.0001f)
+    assertEquals(-0.7f, sw.process(ModuleParams(switchMode = SwitchMode.INVERT), 0.7f), 0.0001f)
+
+    assertTrue(abs(zener.process(ModuleParams(zenerThreshold = 0.35f, driveGain = 3.0f), 2.5f)) <= 0.48f)
+    val ledOut = led.process(ModuleParams(driveGain = 2.5f), 0.8f)
+    assertTrue(ledOut.isFinite() && abs(ledOut) > 0.2f)
+
+    var quietGateOut = 0f
+    repeat(20) {
+      quietGateOut = gate.process(ModuleParams(gateThreshold = 0.2f), 0.01f)
+    }
+    assertTrue(abs(quietGateOut) < 0.005f)
+
+    val osc = OscillatorDsp(sr)
+    var subBassEnergy = 0f
+    var subHighEnergy = 0f
+    for (i in 0 until 2000) {
+      val low = osc.process(ModuleParams(waveform = WaveformType.SINE, frequencyHz = 55f, level = 0.8f), 0f)
+      val op = opAmp.process(ModuleParams(preampGain = 3.0f, opAmpInverting = false), low, 0f)
+      val wOut = woofer.process(ModuleParams(cabBrightness = 1200f, wooferDamping = 0.5f), op)
+      val sOut = sub.process(ModuleParams(subTuningHz = 42f, cabBrightness = 110f, ampBassDb = 4f), wOut)
+      val crushed = crusher.process(ModuleParams(bitDepth = 6, downsampleFactor = 3), sOut)
+      assertTrue(wOut.isFinite() && sOut.isFinite() && crushed.isFinite())
+      if (i > 400) subBassEnergy += abs(sOut)
+    }
+
+    val subHf = SubwooferDsp(sr)
+    val oscHf = OscillatorDsp(sr)
+    for (i in 0 until 2000) {
+      val hi = oscHf.process(ModuleParams(waveform = WaveformType.SINE, frequencyHz = 3500f, level = 0.8f), 0f)
+      val sOut = subHf.process(ModuleParams(subTuningHz = 40f, cabBrightness = 100f), hi)
+      if (i > 400) subHighEnergy += abs(sOut)
+    }
+    assertTrue("Subwoofer passes 55 Hz strongly while rolling off 3.5 kHz", subBassEnergy > subHighEnergy * 5f)
+  }
+
+  @Test
+  fun builtInSamplesAndOfflineWavExportProduceValidRiffPcm() {
+    for (spec in BuiltInSamples.catalog) {
+      val buf = BuiltInSamples.generateSamples(spec.id)
+      assertTrue("Built-in sample ${spec.id} must be non-empty", buf.size > 10000)
+    }
+
+    val vm = CircuitViewModel()
+    val wavBytes = vm.renderWavExportBytes(1.0f)
+    assertEquals(44 + 44100 * 2, wavBytes.size)
+    assertEquals('R'.code.toByte(), wavBytes[0])
+    assertEquals('I'.code.toByte(), wavBytes[1])
+    assertEquals('F'.code.toByte(), wavBytes[2])
+    assertEquals('F'.code.toByte(), wavBytes[3])
+    assertEquals('W'.code.toByte(), wavBytes[8])
+    assertEquals('A'.code.toByte(), wavBytes[9])
+    assertEquals('V'.code.toByte(), wavBytes[10])
+    assertEquals('E'.code.toByte(), wavBytes[11])
+
+    val nonZeroPcm = wavBytes.drop(44).any { it != 0.toByte() }
+    assertTrue("Rendered WAV from default 808 rig must contain audible non-zero PCM data", nonZeroPcm)
+  }
+
+  @Test
+  fun multipleAudioInputsAllowedSingleAudioOutEnforcedAndUnsavedGuardWorks() {
+    val tempDir = java.nio.file.Files.createTempDirectory("wavecircuit_multiin_test").toFile()
+    try {
+      val storage = CircuitStorage(tempDir)
+      val vm = CircuitViewModel(storage)
+
+      val initInCount = vm.uiState.value.modules.count { it.type == ModuleType.AUDIO_IN }
+      val initOutCount = vm.uiState.value.modules.count { it.type == ModuleType.AUDIO_OUT }
+      assertEquals(1, initInCount)
+      assertEquals(1, initOutCount)
+
+      // Adding second AUDIO_IN succeeds; adding second AUDIO_OUT is blocked
+      vm.addModule(ModuleType.AUDIO_IN)
+      val secondInId = vm.uiState.value.selectedModuleId!!
+      vm.addModule(ModuleType.AUDIO_OUT)
+      assertEquals(2, vm.uiState.value.modules.count { it.type == ModuleType.AUDIO_IN })
+      assertEquals(1, vm.uiState.value.modules.count { it.type == ModuleType.AUDIO_OUT })
+
+      // Load built-in sample onto second AUDIO_IN and save as .wvc
+      vm.loadBuiltInSampleForModule(secondInId, "drum_909")
+      assertTrue(vm.requestSaveCircuit("Dual Input Rig", forceOverwrite = false))
+
+      // Opening .wvc in fresh ViewModel restores both inputs and samplePresetId metadata
+      val reopened = CircuitViewModel(storage)
+      reopened.openSavedCircuit("Dual Input Rig.wvc")
+      val loadedSecond = reopened.uiState.value.modules.find { it.id == secondInId }
+      assertEquals("drum_909", loadedSecond?.params?.samplePresetId)
+
+      // Modify circuit -> New Blank must trigger UnsavedAction warning before clearing
+      reopened.addModule(ModuleType.VISUALIZER)
+      assertTrue(reopened.uiState.value.hasUnsavedChanges)
+      reopened.requestNewBlankWithGuard()
+      assertEquals(UnsavedAction.NewBlank, reopened.uiState.value.pendingUnsavedAction)
+      reopened.confirmDiscardAndRunUnsavedAction()
+      assertEquals(null, reopened.uiState.value.pendingUnsavedAction)
+      assertEquals("Blank Circuit", reopened.uiState.value.activePresetName)
+      assertEquals(2, reopened.uiState.value.modules.size)
+    } finally {
+      tempDir.deleteRecursively()
+    }
+  }
 }
