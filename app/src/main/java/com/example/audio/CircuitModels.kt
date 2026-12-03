@@ -23,6 +23,7 @@ enum class ModuleType(
   VISUALIZER("Beat Visualizer", "VIS", ModuleCategory.SPEAKER_VIS),
   SIGNAL_SPLITTER("1→2 Divider", "1:2", ModuleCategory.UTILITY),
   AUDIO_FILE("Audio File", "FILE", ModuleCategory.SOURCE),
+  KICK_DRUM("Kick Drum", "KICK", ModuleCategory.SOURCE),
   AC_GENERATOR("AC Wave Gen", "AC", ModuleCategory.SOURCE),
   OSCILLATOR("Oscillator", "VCO", ModuleCategory.SOURCE),
   LFO("LFO", "LFO", ModuleCategory.MODULATION),
@@ -280,6 +281,12 @@ data class ModuleParams(
   val bitDepth: Int = 6,
   val downsampleFactor: Int = 4,
   val gateThreshold: Float = 0.08f,
+  // Single Kick Drum Input Device
+  val kickFreqHz: Float = 54f,
+  val kickPunch: Float = 0.72f,
+  val kickDecaySec: Float = 0.36f,
+  val kickAutoPulse: Boolean = false,
+  val kickBpm: Float = 120f,
 )
 
 @Immutable
@@ -437,6 +444,12 @@ fun portsFor(type: ModuleType): List<PortDef> =
     ModuleType.AUDIO_FILE ->
       listOf(
         PortDef("out", "OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+        PortDef("gate", "GATE", PortDirection.OUTPUT, PortSignalKind.CV),
+      )
+    ModuleType.KICK_DRUM ->
+      listOf(
+        PortDef("trig", "TRIG CV", PortDirection.INPUT, PortSignalKind.CV),
+        PortDef("out", "KICK OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
         PortDef("gate", "GATE", PortDirection.OUTPUT, PortSignalKind.CV),
       )
     ModuleType.AC_GENERATOR ->
@@ -658,6 +671,15 @@ fun defaultParamsFor(type: ModuleType): ModuleParams =
         splitCrossoverHz = 450f,
       )
     ModuleType.AUDIO_FILE -> ModuleParams(inputGain = 0.9f, fileLoop = true, filePlaying = true, fileSpeed = 1f)
+    ModuleType.KICK_DRUM ->
+      ModuleParams(
+        inputGain = 1.0f,
+        kickFreqHz = 54f,
+        kickPunch = 0.72f,
+        kickDecaySec = 0.36f,
+        kickAutoPulse = false,
+        kickBpm = 120f,
+      )
     ModuleType.AC_GENERATOR ->
       ModuleParams(
         waveform = WaveformType.SINE,

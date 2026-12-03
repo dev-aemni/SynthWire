@@ -47,6 +47,7 @@ internal class DspGraphRunner(
   private val acGenerators = ConcurrentHashMap<String, AcGeneratorDsp>()
   private val lfos = ConcurrentHashMap<String, LfoDsp>()
   private val envelopes = ConcurrentHashMap<String, EnvelopeDsp>()
+  private val kickDrums = ConcurrentHashMap<String, KickDrumDsp>()
   private val amplifiers = ConcurrentHashMap<String, AmplifierMachineDsp>()
   private val classAAmps = ConcurrentHashMap<String, ClassAAmpDsp>()
   private val classDAmps = ConcurrentHashMap<String, ClassDAmpDsp>()
@@ -88,6 +89,7 @@ internal class DspGraphRunner(
     acGenerators.keys.retainAll(activeIds)
     lfos.keys.retainAll(activeIds)
     envelopes.keys.retainAll(activeIds)
+    kickDrums.keys.retainAll(activeIds)
     amplifiers.keys.retainAll(activeIds)
     classAAmps.keys.retainAll(activeIds)
     classDAmps.keys.retainAll(activeIds)
@@ -201,6 +203,15 @@ internal class DspGraphRunner(
         ModuleType.AUDIO_FILE -> {
           val dsp = filePlayers.getOrPut(module.id) { AudioFilePlayerDsp() }
           val (aud, gate) = dsp.process(params, audioFileBuffers[module.id], ampSpeedMult)
+          portValues["${module.id}:out"] = aud
+          portValues["${module.id}:gate"] = gate
+          recordEnergy(aud)
+        }
+        ModuleType.KICK_DRUM -> {
+          val dsp = kickDrums.getOrPut(module.id) { KickDrumDsp(sampleRate) }
+          val (trigCv, _) = sumPort("trig")
+          val pulse = pendingPulses.remove(module.id) == true
+          val (aud, gate) = dsp.process(params, trigCv, pulse)
           portValues["${module.id}:out"] = aud
           portValues["${module.id}:gate"] = gate
           recordEnergy(aud)
@@ -783,7 +794,7 @@ class AudioCircuitEngine {
       if (m.type == ModuleType.AMPLIFIER_MACHINE) {
         ampSpeedMult = m.params.ampSpeed
       }
-      if (m.type == ModuleType.ENVELOPE) {
+      if (m.type == ModuleType.ENVELOPE || m.type == ModuleType.KICK_DRUM) {
         pulses[m.id] = true
       }
       if ((m.type == ModuleType.AUDIO_FILE ||

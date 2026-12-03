@@ -560,4 +560,80 @@ class AudioCircuitDspTest {
     vm.updateModuleParams(visId) { it.copy(visualizerLedCount = 1) }
     assertEquals(3, vm.uiState.value.modules.first { it.id == visId }.params.visualizerLedCount)
   }
+
+  @Test
+  fun mhzFrequencyGeneratorsProduceCleanOscillationAndFormatting() {
+    val sr = 44100f
+    assertEquals("1.50 MHz", formatFrequencyHz(1_500_000f))
+    assertEquals("5.00 MHz", formatFrequencyHz(5_000_000f))
+
+    for (freq in listOf(1_500_000f, 2_500_000f, 5_000_000f)) {
+      val ac = AcGeneratorDsp(sr)
+      val osc = OscillatorDsp(sr)
+      val p = ModuleParams(waveform = WaveformType.SINE, frequencyHz = freq, level = 0.85f)
+      var minAc = Float.MAX_VALUE
+      var maxAc = -Float.MAX_VALUE
+      var minOsc = Float.MAX_VALUE
+      var maxOsc = -Float.MAX_VALUE
+      for (i in 0 until 256) {
+        val sAc = ac.process(p, 0f)
+        val sOsc = osc.process(p, 0f)
+        assertTrue(sAc.isFinite() && sOsc.isFinite())
+        minAc = minOf(minAc, sAc)
+        maxAc = maxOf(maxAc, sAc)
+        minOsc = minOf(minOsc, sOsc)
+        maxOsc = maxOf(maxOsc, sOsc)
+      }
+      assertTrue("AC gen @ $freq Hz must oscillate cleanly", maxAc - minAc > 0.8f)
+      assertTrue("Oscillator @ $freq Hz must oscillate cleanly", maxOsc - minOsc > 0.8f)
+    }
+  }
+
+  @Test
+  fun kickDrumTriggersSingleHitWithGateAndDecaysCleanly() {
+    val sr = 44100f
+    val kick = KickDrumDsp(sr)
+    val params =
+      ModuleParams(
+        kickFreqHz = 54f,
+        kickPunch = 0.78f,
+        kickDecaySec = 0.25f,
+        kickAutoPulse = false,
+        inputGain = 1.0f,
+      )
+
+    // Silent until triggered
+    val idle = kick.process(params, trigCv = 0f, manualPulsePending = false)
+    assertEquals(0f, idle.first, 0.0001f)
+    assertEquals(0f, idle.second, 0.0001f)
+
+    // Single manual hit emits punchy audio + gate, then decays back to zero
+    var peakAudio = 0f
+    var peakGate = 0f
+    var tailAudio = 0f
+    val totalSamples = (sr * 0.7f).toInt()
+    for (i in 0 until totalSamples) {
+      val (aud, gate) = kick.process(params, trigCv = 0f, manualPulsePending = (i == 0))
+      assertTrue(aud.isFinite() && gate.isFinite())
+      if (i < 4000) {
+        peakAudio = maxOf(peakAudio, abs(aud))
+        peakGate = maxOf(peakGate, gate)
+      }
+      if (i == totalSamples - 1) {
+        tailAudio = abs(aud)
+      }
+    }
+    assertTrue("Kick peak must be strong", peakAudio > 0.5f)
+    assertEquals("Kick gate must pulse high", 1f, peakGate, 0.01f)
+    assertTrue("Single kick must decay cleanly to silence", tailAudio < 0.01f)
+
+    // Rising edge CV trigger also fires a kick hit
+    val cvKick = kick.process(params, trigCv = 0.9f, manualPulsePending = false)
+    assertEquals(1f, cvKick.second, 0.01f)
+    var cvPeak = abs(cvKick.first)
+    repeat(250) {
+      cvPeak = maxOf(cvPeak, abs(kick.process(params, trigCv = 0.9f, manualPulsePending = false).first))
+    }
+    assertTrue("CV-triggered kick must produce strong kick audio", cvPeak > 0.3f)
+  }
 }

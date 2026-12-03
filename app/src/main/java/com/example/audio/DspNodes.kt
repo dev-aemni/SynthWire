@@ -13,61 +13,127 @@ import kotlin.random.Random
 private const val TWO_PI = (2.0 * PI).toFloat()
 
 internal class OscillatorDsp(private val sampleRate: Float) {
-  private var phase = 0f
+  private var phase = 0.0
 
   fun process(params: ModuleParams, fmCv: Float): Float {
-    val freq = (params.frequencyHz * (1f + fmCv * params.cvDepth * 0.6f)).coerceIn(18f, 16000f)
-    phase += freq / sampleRate
-    if (phase >= 1f) phase -= 1f
+    val freq = (params.frequencyHz.toDouble() * (1.0 + fmCv * params.cvDepth * 0.6)).coerceIn(1.0, 10_000_000.0)
+    phase = (phase + freq / sampleRate.toDouble()) % 1.0
+    if (phase < 0.0) phase += 1.0
+    val p = phase.toFloat()
     val duty = params.dutyCycle.coerceIn(0.08f, 0.92f)
     val wave =
       when (params.waveform) {
-        WaveformType.SINE -> sin(phase * TWO_PI)
-        WaveformType.SAW -> 2f * phase - 1f
-        WaveformType.SQUARE -> if (phase < duty) 1f else -1f
-        WaveformType.TRIANGLE -> 4f * abs(phase - 0.5f) - 1f
-        WaveformType.PULSE -> if (phase < 0.25f) 1f else -1f
+        WaveformType.SINE -> sin(p * TWO_PI)
+        WaveformType.SAW -> 2f * p - 1f
+        WaveformType.SQUARE -> if (p < duty) 1f else -1f
+        WaveformType.TRIANGLE -> 4f * abs(p - 0.5f) - 1f
+        WaveformType.PULSE -> if (p < 0.25f) 1f else -1f
       }
     return wave * params.level
   }
 }
 
 internal class AcGeneratorDsp(private val sampleRate: Float) {
-  private var phase = 0f
+  private var phase = 0.0
 
   fun process(params: ModuleParams, hzCv: Float): Float {
-    val freq = (params.frequencyHz * (1f + hzCv * params.cvDepth * 0.65f)).coerceIn(0.2f, 16000f)
-    phase += freq / sampleRate
-    if (phase >= 1f) phase -= 1f
+    val freq = (params.frequencyHz.toDouble() * (1.0 + hzCv * params.cvDepth * 0.65)).coerceIn(0.1, 10_000_000.0)
+    phase = (phase + freq / sampleRate.toDouble()) % 1.0
+    if (phase < 0.0) phase += 1.0
+    val p = phase.toFloat()
     val duty = params.dutyCycle.coerceIn(0.08f, 0.92f)
     val wave =
       when (params.waveform) {
-        WaveformType.SINE -> sin(phase * TWO_PI)
-        WaveformType.SAW -> 2f * phase - 1f
-        WaveformType.SQUARE -> if (phase < duty) 1f else -1f
-        WaveformType.TRIANGLE -> 4f * abs(phase - 0.5f) - 1f
-        WaveformType.PULSE -> if (phase < 0.22f) 1f else -1f
+        WaveformType.SINE -> sin(p * TWO_PI)
+        WaveformType.SAW -> 2f * p - 1f
+        WaveformType.SQUARE -> if (p < duty) 1f else -1f
+        WaveformType.TRIANGLE -> 4f * abs(p - 0.5f) - 1f
+        WaveformType.PULSE -> if (p < 0.22f) 1f else -1f
       }
     return (wave * params.level + params.dcOffset).coerceIn(-1.5f, 1.5f)
   }
 }
 
 internal class LfoDsp(private val sampleRate: Float) {
-  private var phase = 0f
+  private var phase = 0.0
 
   fun process(params: ModuleParams): Float {
-    val rate = params.frequencyHz.coerceIn(0.05f, 25f)
-    phase += rate / sampleRate
-    if (phase >= 1f) phase -= 1f
+    val rate = params.frequencyHz.toDouble().coerceIn(0.05, 10_000_000.0)
+    phase = (phase + rate / sampleRate.toDouble()) % 1.0
+    if (phase < 0.0) phase += 1.0
+    val p = phase.toFloat()
     val wave =
       when (params.waveform) {
-        WaveformType.SINE -> sin(phase * TWO_PI)
-        WaveformType.SAW -> 2f * phase - 1f
-        WaveformType.SQUARE -> if (phase < 0.5f) 1f else -1f
-        WaveformType.TRIANGLE -> 4f * abs(phase - 0.5f) - 1f
-        WaveformType.PULSE -> if (phase < 0.25f) 1f else -1f
+        WaveformType.SINE -> sin(p * TWO_PI)
+        WaveformType.SAW -> 2f * p - 1f
+        WaveformType.SQUARE -> if (p < 0.5f) 1f else -1f
+        WaveformType.TRIANGLE -> 4f * abs(p - 0.5f) - 1f
+        WaveformType.PULSE -> if (p < 0.25f) 1f else -1f
       }
     return wave * params.level
+  }
+}
+
+internal class KickDrumDsp(private val sampleRate: Float) {
+  private var oscPhase = 0.0
+  private var hitSampleIdx = 0
+  private var active = false
+  private var prevTrigHigh = false
+  private var autoTimerSamples = 0
+
+  fun process(
+    params: ModuleParams,
+    trigCv: Float,
+    manualPulsePending: Boolean,
+  ): Pair<Float, Float> {
+    val trigHigh = trigCv > 0.4f
+    val autoFire =
+      if (params.kickAutoPulse) {
+        if (autoTimerSamples <= 0) {
+          val periodSamples = ((60f / params.kickBpm.coerceIn(40f, 220f)) * sampleRate).toInt().coerceAtLeast(1000)
+          autoTimerSamples = periodSamples
+          true
+        } else {
+          autoTimerSamples--
+          false
+        }
+      } else {
+        autoTimerSamples = 0
+        false
+      }
+
+    if (manualPulsePending || (trigHigh && !prevTrigHigh) || autoFire) {
+      active = true
+      hitSampleIdx = 0
+      oscPhase = 0.0
+    }
+    prevTrigHigh = trigHigh
+
+    if (!active) return 0f to 0f
+
+    val t = hitSampleIdx / sampleRate
+    val decaySec = params.kickDecaySec.coerceIn(0.06f, 1.5f)
+    if (t > decaySec * 2.2f) {
+      active = false
+      return 0f to 0f
+    }
+
+    val punch = params.kickPunch.coerceIn(0f, 1f)
+    val baseHz = params.kickFreqHz.coerceIn(28f, 140f)
+    val instHz = baseHz + (45f + 165f * punch) * exp(-t * 34f) + 320f * punch * exp(-t * 140f)
+    oscPhase = (oscPhase + instHz / sampleRate.toDouble()) % 1.0
+    val p = oscPhase.toFloat()
+
+    val body = sin(p * TWO_PI) * 0.92f + sin(p * TWO_PI * 2f) * 0.14f
+    val click = sin(p * TWO_PI * 4.2f) * exp(-t * 280f) * punch * 0.55f
+    val ampEnv = (1f - exp(-t * 420f)) * exp(-t * (4.2f / decaySec))
+    val raw = (body + click) * ampEnv
+    val audioOut =
+      (tanh((raw * (1f + punch * 0.9f)).toDouble()).toFloat() * params.inputGain.coerceIn(0f, 1.5f))
+        .coerceIn(-1.4f, 1.4f)
+    val gateOut = if (t < 0.06f) 1f else 0f
+    hitSampleIdx++
+    return audioOut to gateOut
   }
 }
 

@@ -1147,6 +1147,11 @@ class CircuitViewModel(
 
   fun triggerEnvelope(moduleId: String) {
     engine.triggerEnvelope(moduleId)
+    val state = _uiState.value
+    val mod = state.modules.find { it.id == moduleId }
+    if (mod?.type == ModuleType.KICK_DRUM && !state.audioPlaying) {
+      _uiState.update { it.copy(statusHint = "Kick hit queued — tap Play to hear output") }
+    }
   }
 
   fun playNote(freqHz: Float, held: Boolean) {

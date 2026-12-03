@@ -39,7 +39,8 @@ object CircuitGeometry {
       ModuleType.CUSTOM_AMP -> 58f
       ModuleType.POTENTIOMETER,
       ModuleType.VOLUME_CONTROL,
-      ModuleType.REVERB -> 54f
+      ModuleType.REVERB,
+      ModuleType.KICK_DRUM -> 54f
       ModuleType.VISUALIZER ->
         if (module.params.visualizerStyle == VisualizerStyle.LED_5_VERT) {
           val count = module.params.visualizerLedCount.coerceIn(3, 30)
@@ -128,6 +129,7 @@ object CircuitGeometry {
       ModuleType.VISUALIZER -> Color(0xFF0EA5E9)        // Prism Telemetry Blue
       ModuleType.SIGNAL_SPLITTER -> Color(0xFF0D9488)   // Splitter Jade
       ModuleType.AUDIO_FILE -> Color(0xFF0F766E)
+      ModuleType.KICK_DRUM -> Color(0xFFEA580C)
       ModuleType.AC_GENERATOR -> Color(0xFF0284C7)
       ModuleType.OSCILLATOR -> PhosphorCyan
       ModuleType.LFO -> SignalAmber
@@ -186,6 +188,7 @@ object CircuitGeometry {
         ModuleType.WOOFER, ModuleType.SUBWOOFER, ModuleType.NOISE_GATE -> Color(0xFFEAEFF5)
         ModuleType.SIGNAL_SPLITTER -> Color(0xFFE7F5F3)
         ModuleType.AUDIO_FILE -> Color(0xFFE6F4F2)
+        ModuleType.KICK_DRUM -> Color(0xFFFDF0E6)
         ModuleType.AC_GENERATOR, ModuleType.OSCILLATOR -> Color(0xFFE6F3F8)
         ModuleType.LFO, ModuleType.ENVELOPE -> Color(0xFFFAF3E4)
         ModuleType.PREAMP -> Color(0xFFFAECEA)
@@ -216,6 +219,15 @@ fun formatCapacitance(uf: Float): String =
     uf < 0.1f -> "${(uf * 1000f).toInt()} nF"
     uf < 10f -> "${"%.2f".format(uf)} µF"
     else -> "${uf.toInt()} µF"
+  }
+
+fun formatFrequencyHz(hz: Float): String =
+  when {
+    hz >= 1_000_000f -> "${"%.2f".format(hz / 1_000_000f)} MHz"
+    hz >= 10_000f -> "${"%.1f".format(hz / 1_000f)} kHz"
+    hz >= 1_000f -> "${"%.2f".format(hz / 1_000f)} kHz"
+    hz < 10f -> "${"%.1f".format(hz)} Hz"
+    else -> "${hz.toInt()} Hz"
   }
 
 fun formatModuleSummary(module: SynthModule): String {
@@ -266,9 +278,11 @@ fun formatModuleSummary(module: SynthModule): String {
     ModuleType.AUDIO_FILE ->
       if (p.fileName.isBlank()) "Pick MP3 / Sample"
       else "${p.fileName.take(12)} • ${"%.1f".format(p.fileSpeed)}x"
-    ModuleType.AC_GENERATOR ->
-      "AC ${p.waveform.label} • ${if (p.frequencyHz >= 1000f) "${"%.1f".format(p.frequencyHz / 1000f)}k" else "${p.frequencyHz.toInt()}"}Hz"
-    ModuleType.OSCILLATOR -> "${p.waveform.label} • ${p.frequencyHz.toInt()} Hz"
+    ModuleType.KICK_DRUM ->
+      if (p.kickAutoPulse) "${p.kickFreqHz.toInt()}Hz • ${p.kickBpm.toInt()} BPM"
+      else "Single Kick • ${p.kickFreqHz.toInt()} Hz"
+    ModuleType.AC_GENERATOR -> "AC ${p.waveform.label} • ${formatFrequencyHz(p.frequencyHz)}"
+    ModuleType.OSCILLATOR -> "${p.waveform.label} • ${formatFrequencyHz(p.frequencyHz)}"
     ModuleType.LFO -> "${p.waveform.label} • ${"%.1f".format(p.frequencyHz)} Hz"
     ModuleType.ENVELOPE ->
       "A:${(p.attackSec * 1000).toInt()} D:${(p.decaySec * 1000).toInt()}ms"

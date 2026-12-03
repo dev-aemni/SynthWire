@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -47,15 +48,19 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -285,6 +290,7 @@ fun ModuleInspectorPanel(
               onUpdateParams = onUpdateParams,
             )
 
+          ModuleType.KICK_DRUM,
           ModuleType.OSCILLATOR,
           ModuleType.LFO,
           ModuleType.ENVELOPE,
@@ -1622,18 +1628,16 @@ private fun SourceIoInspectorSection(
       WaveformSelector(p.waveform, accent) { w ->
         onUpdateParams { it.copy(waveform = w) }
       }
-      LogParamSlider(
+      FrequencyGeneratorControl(
         label = "AC Frequency",
-        currentVal = p.frequencyHz,
+        frequencyHz = p.frequencyHz,
         minVal = 0.5f,
-        maxVal = 5000f,
-        valueText =
-          if (p.frequencyHz >= 1000f) "${"%.2f".format(p.frequencyHz / 1000f)} kHz"
-          else if (p.frequencyHz < 10f) "${"%.1f".format(p.frequencyHz)} Hz"
-          else "${p.frequencyHz.toInt()} Hz",
+        maxVal = 5_000_000f,
         accent = accent,
-        testTag = "slider_ac_freq",
-      ) { f -> onUpdateParams { it.copy(frequencyHz = f) } }
+        sliderTestTag = "slider_ac_freq",
+        inputTestTag = "input_ac_freq_hz",
+        onFrequencyChange = { f -> onUpdateParams { it.copy(frequencyHz = f) } },
+      )
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(modifier = Modifier.weight(1f)) {
           ParamSlider(
@@ -1682,19 +1686,115 @@ private fun SynthAndEffectInspectorSection(
   onTriggerEnvelope: () -> Unit,
 ) {
   when (module.type) {
+    ModuleType.KICK_DRUM -> {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Button(
+          onClick = onTriggerEnvelope,
+          colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
+          shape = RoundedCornerShape(10.dp),
+          modifier = Modifier.height(48.dp).weight(1f).testTag("hit_kick_button"),
+        ) {
+          Icon(Icons.Rounded.Bolt, contentDescription = "Hit Kick Drum", modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("HIT KICK", style = MaterialTheme.typography.labelLarge)
+        }
+        FilterChip(
+          selected = !p.kickAutoPulse,
+          onClick = { onUpdateParams { it.copy(kickAutoPulse = false) } },
+          label = { Text("Single", style = MaterialTheme.typography.labelMedium) },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = accent.copy(alpha = 0.18f),
+              selectedLabelColor = accent,
+            ),
+          modifier = Modifier.testTag("kick_mode_single"),
+        )
+        FilterChip(
+          selected = p.kickAutoPulse,
+          onClick = { onUpdateParams { it.copy(kickAutoPulse = true) } },
+          label = { Text("Auto", style = MaterialTheme.typography.labelMedium) },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = accent.copy(alpha = 0.18f),
+              selectedLabelColor = accent,
+            ),
+          modifier = Modifier.testTag("kick_mode_auto"),
+        )
+      }
+      if (p.kickAutoPulse) {
+        ParamSlider(
+          label = "Beat Tempo",
+          valueText = "${p.kickBpm.toInt()} BPM",
+          value = p.kickBpm,
+          range = 40f..200f,
+          accent = accent,
+          testTag = "slider_kick_bpm",
+        ) { v -> onUpdateParams { it.copy(kickBpm = v) } }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Sub Pitch",
+            valueText = "${p.kickFreqHz.toInt()} Hz",
+            value = p.kickFreqHz,
+            range = 28f..120f,
+            accent = accent,
+            testTag = "slider_kick_freq",
+          ) { v -> onUpdateParams { it.copy(kickFreqHz = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Punch",
+            valueText = "${(p.kickPunch * 100).toInt()}%",
+            value = p.kickPunch,
+            range = 0f..1f,
+            accent = SignalAmber,
+            testTag = "slider_kick_punch",
+          ) { v -> onUpdateParams { it.copy(kickPunch = v) } }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Decay",
+            valueText = "${(p.kickDecaySec * 1000).toInt()} ms",
+            value = p.kickDecaySec,
+            range = 0.08f..1.2f,
+            accent = accent,
+            testTag = "slider_kick_decay",
+          ) { v -> onUpdateParams { it.copy(kickDecaySec = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Kick Level",
+            valueText = "${(p.inputGain * 100).toInt()}%",
+            value = p.inputGain,
+            range = 0f..1.5f,
+            accent = SignalEmerald,
+            testTag = "slider_kick_level",
+          ) { v -> onUpdateParams { it.copy(inputGain = v) } }
+        }
+      }
+    }
+
     ModuleType.OSCILLATOR -> {
       WaveformSelector(p.waveform, accent) { w ->
         onUpdateParams { it.copy(waveform = w) }
       }
-      LogParamSlider(
-        label = "Pitch",
-        currentVal = p.frequencyHz,
-        minVal = 25f,
-        maxVal = 2000f,
-        valueText = if (p.frequencyHz >= 1000f) "${"%.2f".format(p.frequencyHz / 1000f)} kHz" else "${p.frequencyHz.toInt()} Hz",
+      FrequencyGeneratorControl(
+        label = "Osc Frequency",
+        frequencyHz = p.frequencyHz,
+        minVal = 10f,
+        maxVal = 5_000_000f,
         accent = accent,
-        testTag = "slider_osc_freq",
-      ) { f -> onUpdateParams { it.copy(frequencyHz = f) } }
+        sliderTestTag = "slider_osc_freq",
+        inputTestTag = "input_osc_freq_hz",
+        onFrequencyChange = { f -> onUpdateParams { it.copy(frequencyHz = f) } },
+      )
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(modifier = Modifier.weight(1f)) {
           ParamSlider(
@@ -2275,6 +2375,117 @@ private fun WaveformSelector(
       )
     }
   }
+}
+
+@Composable
+private fun FrequencyGeneratorControl(
+  label: String,
+  frequencyHz: Float,
+  minVal: Float,
+  maxVal: Float,
+  accent: Color,
+  sliderTestTag: String,
+  inputTestTag: String,
+  onFrequencyChange: (Float) -> Unit,
+) {
+  var hzText by remember { mutableStateOf(frequencyHz.roundToInt().toString()) }
+  LaunchedEffect(frequencyHz) {
+    val formatted =
+      if (frequencyHz < 10f) "${"%.1f".format(frequencyHz)}"
+      else frequencyHz.roundToInt().toString()
+    if (hzText != formatted) {
+      hzText = formatted
+    }
+  }
+
+  LogParamSlider(
+    label = label,
+    currentVal = frequencyHz,
+    minVal = minVal,
+    maxVal = maxVal,
+    valueText = formatFrequencyHz(frequencyHz),
+    accent = accent,
+    testTag = sliderTestTag,
+    onValueChange = onFrequencyChange,
+  )
+
+  val presets =
+    listOf(
+      110f to "110 Hz",
+      1_000f to "1 kHz",
+      25_000f to "25 kHz",
+      250_000f to "250 kHz",
+      1_000_000f to "1 MHz",
+      2_500_000f to "2.5 MHz",
+      5_000_000f to "5 MHz",
+    )
+  Row(
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+  ) {
+    presets.forEach { (presetHz, title) ->
+      val selected = kotlin.math.abs(frequencyHz - presetHz) < presetHz * 0.02f
+      FilterChip(
+        selected = selected,
+        onClick = { onFrequencyChange(presetHz) },
+        label = { Text(title, style = MaterialTheme.typography.labelSmall) },
+        colors =
+          FilterChipDefaults.filterChipColors(
+            selectedContainerColor = accent.copy(alpha = 0.18f),
+            selectedLabelColor = accent,
+          ),
+      )
+    }
+  }
+
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    OutlinedTextField(
+      value = hzText,
+      onValueChange = { raw ->
+        hzText = raw
+        parseFrequencyInputHz(raw, minVal, 10_000_000f)?.let { parsed ->
+          onFrequencyChange(parsed)
+        }
+      },
+      singleLine = true,
+      label = { Text("Exact Hz (e.g. 1500000 or 2.4M)", style = MaterialTheme.typography.labelSmall) },
+      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+      colors =
+        OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = accent,
+          unfocusedBorderColor = LabSurfaceBorder,
+        ),
+      modifier = Modifier.weight(1f).testTag(inputTestTag),
+    )
+    Button(
+      onClick = {
+        val parsed = parseFrequencyInputHz(hzText, minVal, 10_000_000f)
+        if (parsed != null) onFrequencyChange(parsed)
+      },
+      colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
+      shape = RoundedCornerShape(10.dp),
+      modifier = Modifier.height(48.dp).testTag("${inputTestTag}_apply"),
+    ) {
+      Text("SET", style = MaterialTheme.typography.labelMedium)
+    }
+  }
+}
+
+private fun parseFrequencyInputHz(raw: String, minHz: Float, maxHz: Float): Float? {
+  val clean = raw.trim().lowercase().replace(",", "").replace("hz", "").trim()
+  if (clean.isEmpty()) return null
+  val multiplier =
+    when {
+      clean.endsWith("m") -> 1_000_000f
+      clean.endsWith("k") -> 1_000f
+      else -> 1f
+    }
+  val numPart = clean.trimEnd('m', 'k', ' ').toFloatOrNull() ?: return null
+  return (numPart * multiplier).coerceIn(minHz, maxHz)
 }
 
 @Composable

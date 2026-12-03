@@ -59,6 +59,7 @@ fun ModuleHardwareVisualWell(
   telemetryFlow: StateFlow<AudioTelemetry>,
   accent: Color,
   onCycleSwitch: () -> Unit,
+  onQuickTrigger: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val heightDp = CircuitGeometry.visualCanvasHeightDp(module)
@@ -235,6 +236,16 @@ fun ModuleHardwareVisualWell(
         mode = module.params.switchMode,
         accent = accent,
         onCycleSwitch = onCycleSwitch,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 10.dp, vertical = 2.dp),
+      )
+
+    ModuleType.KICK_DRUM ->
+      KickDrumPadVisualWell(
+        moduleId = module.id,
+        autoPulse = module.params.kickAutoPulse,
+        accent = accent,
+        telemetryFlow = telemetryFlow,
+        onTriggerKick = onQuickTrigger,
         modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 10.dp, vertical = 2.dp),
       )
 
@@ -1110,5 +1121,61 @@ private fun SwitchSpdtVisualWell(
         color = pillColor,
       )
     }
+  }
+}
+
+@Composable
+private fun KickDrumPadVisualWell(
+  moduleId: String,
+  autoPulse: Boolean,
+  accent: Color,
+  telemetryFlow: StateFlow<AudioTelemetry>,
+  onTriggerKick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+  val rms = telemetry.moduleLevels[moduleId] ?: 0f
+  val level = (rms * 1.6f).coerceIn(0f, 1f)
+
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween,
+    modifier =
+      modifier
+        .neuInset(cornerRadius = 10.dp, fillColor = Color(0xFF1A1E26))
+        .border(
+          width = if (level > 0.08f) 1.6.dp else 0.8.dp,
+          color = accent.copy(alpha = 0.30f + level * 0.65f),
+          shape = RoundedCornerShape(10.dp),
+        )
+        .clip(RoundedCornerShape(10.dp))
+        .clickable(onClick = onTriggerKick)
+        .padding(horizontal = 10.dp),
+  ) {
+    Box(
+      contentAlignment = Alignment.Center,
+      modifier = Modifier.size(30.dp),
+    ) {
+      Box(
+        modifier =
+          Modifier
+            .size((20f + level * 8f).dp)
+            .clip(CircleShape)
+            .background(accent.copy(alpha = 0.25f + level * 0.55f))
+            .border(1.4.dp, accent, CircleShape)
+      )
+      Box(
+        modifier =
+          Modifier
+            .size(10.dp)
+            .clip(CircleShape)
+            .background(if (level > 0.12f) Color.White else accent)
+      )
+    }
+    Text(
+      text = if (autoPulse) "HIT / AUTO" else "HIT KICK",
+      style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 9.5.sp),
+      color = if (level > 0.12f) Color.White else Color(0xFFFDE6D8),
+    )
   }
 }

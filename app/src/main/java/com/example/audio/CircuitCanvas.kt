@@ -589,15 +589,24 @@ private fun ModuleNodeCard(
           .pointerInput(module.id) {
             awaitEachGesture {
               val down = awaitFirstDown(requireUnconsumed = false)
+              if (!down.isConsumed) {
+                down.consume()
+              }
               var moved = false
               var totalDx = 0f
               var totalDy = 0f
 
               while (true) {
                 val event = awaitPointerEvent()
+                if (!moved && event.changes.count { it.pressed } > 1) {
+                  break
+                }
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                 if (!change.pressed) {
                   if (!moved) {
+                    if (!change.isConsumed) {
+                      change.consume()
+                    }
                     latestOnSelect()
                   }
                   break
@@ -684,12 +693,19 @@ private fun ModuleNodeCard(
           }
         }
 
-        // Embedded Hardware Visual Well (Woofers, Visualizers, LEDs, Switch)
+        // Embedded Hardware Visual Well (Woofers, Visualizers, LEDs, Switch, Kick Pad)
         ModuleHardwareVisualWell(
           module = module,
           telemetryFlow = telemetryFlow,
           accent = accent,
-          onCycleSwitch = onCycleSwitch,
+          onCycleSwitch = {
+            latestOnSelect()
+            onCycleSwitch()
+          },
+          onQuickTrigger = {
+            latestOnSelect()
+            onQuickTrigger()
+          },
         )
 
         // Port Label Rows
@@ -1092,6 +1108,12 @@ fun ComponentBadgeGlyph(type: ModuleType, accent: Color, modifier: Modifier = Mo
         }
         drawPath(note, accent, style = stroke)
         drawCircle(accent, radius = 2.4.dp.toPx(), center = Offset(w * 0.38f, h * 0.66f))
+      }
+      ModuleType.KICK_DRUM -> {
+        drawCircle(accent.copy(alpha = 0.20f), radius = w * 0.40f, center = Offset(w * 0.50f, h * 0.54f))
+        drawCircle(accent, radius = w * 0.40f, center = Offset(w * 0.50f, h * 0.54f), style = Stroke(1.5.dp.toPx()))
+        drawCircle(accent, radius = w * 0.16f, center = Offset(w * 0.50f, h * 0.54f))
+        drawLine(accent, Offset(w * 0.24f, h * 0.12f), Offset(w * 0.48f, h * 0.46f), strokeWidth = sw)
       }
       ModuleType.AUDIO_IN -> {
         // Microphone capsule

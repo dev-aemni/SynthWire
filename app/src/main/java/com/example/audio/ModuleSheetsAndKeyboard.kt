@@ -108,6 +108,7 @@ private val moduleCatalog =
     ModuleCatalogEntry(ModuleType.DIODE_CLIPPER, "Si/Ge/LED"),
     // Sources & Utilities / FX
     ModuleCatalogEntry(ModuleType.AUDIO_IN, "Multi-In OK"),
+    ModuleCatalogEntry(ModuleType.KICK_DRUM, "Single Kick Hit"),
     ModuleCatalogEntry(ModuleType.AUDIO_FILE, "MP3/WAV/Samples"),
     ModuleCatalogEntry(ModuleType.AC_GENERATOR, "AC Wave"),
     ModuleCatalogEntry(ModuleType.OSCILLATOR, "Synth VCO"),
