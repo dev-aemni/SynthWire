@@ -141,4 +141,218 @@ class AudioCircuitDspTest {
     assertEquals(wiresBefore - 1, vm.uiState.value.wires.size)
     assertFalse(vm.uiState.value.wires.any { it.id == wireToRemove.id })
   }
+
+  @Test
+  fun amplifierMachineSumsInputsPitchShiftsAndSplitsSubOut() {
+    val sr = 44100f
+    val amp = AmplifierMachineDsp(sr)
+    val oscLow = OscillatorDsp(sr)
+    val oscHigh = OscillatorDsp(sr)
+
+    val params =
+      ModuleParams(
+        ampCh1Gain = 0.8f,
+        ampCh2Gain = 0.6f,
+        ampAuxGain = 0.4f,
+        ampPitchSemitones = 5f,
+        ampSpeed = 1.15f,
+        ampBassDb = 6f,
+        ampMidDb = 2f,
+        ampTrebleDb = -4f,
+        driveGain = 1.6f,
+        ampMasterVol = 0.9f,
+      )
+
+    var mainEnergy = 0f
+    var subEnergy = 0f
+    var preEnergy = 0f
+    for (i in 0 until 2500) {
+      val s1 = oscLow.process(ModuleParams(waveform = WaveformType.SINE, frequencyHz = 80f, level = 0.7f), 0f)
+      val s2 = oscHigh.process(ModuleParams(waveform = WaveformType.SINE, frequencyHz = 3200f, level = 0.7f), 0f)
+      val out = amp.process(params, ch1In = s1, ch2In = s2, auxIn = 0.1f, pitchCv = 0f, filePlayingInChain = false)
+      assertTrue(out.mainOut.isFinite() && out.subOut.isFinite() && out.preOut.isFinite())
+      mainEnergy += abs(out.mainOut)
+      subEnergy += abs(out.subOut)
+      preEnergy += abs(out.preOut)
+    }
+
+    assertTrue("Preamp out sums multi-channel inputs", preEnergy > 50f)
+    assertTrue("Main out produces bounded pitched/EQ audio", mainEnergy > 50f)
+    assertTrue("Sub out produces low-passed energy", subEnergy > 10f)
+
+    // Verify high-frequency attenuation on subOut when only 4kHz signal enters
+    val subOnlyAmp = AmplifierMachineDsp(sr)
+    val trebleOsc = OscillatorDsp(sr)
+    val flatParams = ModuleParams(ampCh1Gain = 1f, ampMasterVol = 1f, driveGain = 1f)
+    var highMain = 0f
+    var highSub = 0f
+    for (i in 0 until 1000) {
+      val hf = trebleOsc.process(ModuleParams(waveform = WaveformType.SINE, frequencyHz = 4000f, level = 0.8f), 0f)
+      val out = subOnlyAmp.process(flatParams, ch1In = hf, ch2In = 0f, auxIn = 0f, pitchCv = 0f, filePlayingInChain = false)
+      if (i > 200) {
+        highMain += abs(out.mainOut)
+        highSub += abs(out.subOut)
+      }
+    }
+    assertTrue("Sub out strongly attenuates 4kHz vs main out", highSub < highMain * 0.2f)
+  }
+
+  @Test
+  fun preampPotentiometerDiodeTransformerAndCabinetProcessAudioCleanly() {
+    val sr = 44100f
+    val preamp = PreampDsp()
+    val pot = PotentiometerDsp()
+    val diode = DiodeClipperDsp()
+    val xfmr = TransformerDsp(sr)
+    val cab = SpeakerCabDsp(sr)
+
+    // Potentiometer taper
+    val quiet = pot.process(ModuleParams(potPosition = 0.2f), 0.5f)
+    val loud = pot.process(ModuleParams(potPosition = 0.9f), 0.5f)
+    assertTrue("Potentiometer scales monotonically", quiet < loud && quiet > 0f)
+
+    // Diode clipper modes stay bounded
+    for (dt in DiodeType.entries) {
+      val clipped = diode.process(ModuleParams(diodeType = dt, driveGain = 4f), 0.9f)
+      assertTrue("Diode $dt clips smoothly", clipped.isFinite() && abs(clipped) > 0.2f && abs(clipped) <= 1.0f)
+    }
+
+    // Preamp + Transformer + Speaker Cab chain
+    val osc = OscillatorDsp(sr)
+    var cabEnergy = 0f
+    for (i in 0 until 1500) {
+      val s = osc.process(ModuleParams(waveform = WaveformType.SAW, frequencyHz = 140f, level = 0.6f), 0f)
+      val p = preamp.process(ModuleParams(preampGain = 3.2f, preampWarmth = 0.6f), s)
+      val t = xfmr.process(ModuleParams(transformerRatio = 1.8f, preampWarmth = 0.5f), p)
+      val c = cab.process(ModuleParams(cabResonanceHz = 110f, cabBrightness = 4200f), t)
+      assertTrue(p.isFinite() && t.isFinite() && c.isFinite())
+      cabEnergy += abs(c)
+    }
+    assertTrue("Amplifier chain delivers audible cabinet output", cabEnergy > 40f)
+  }
+
+  @Test
+  fun pitchShifterSplitterAndNewAmplifierTypesProduceStableAudio() {
+    val sr = 44100f
+    val pitch = PitchShifterDsp(sr)
+    val splitter = SignalSplitterDsp(sr)
+    val classA = ClassAAmpDsp(sr)
+    val classD = ClassDAmpDsp(sr)
+    val fuzz = FuzzAmpDsp(sr)
+    val bridge = BridgeAmpDsp(sr)
+    val osc = OscillatorDsp(sr)
+
+    var outSum = 0f
+    for (i in 0 until 1200) {
+      val s = osc.process(ModuleParams(waveform = WaveformType.SINE, frequencyHz = 220f, level = 0.7f), 0f)
+      val pitched = pitch.process(ModuleParams(pitchSemitones = 7f, pitchCents = 15f, pitchMix = 1f), s, 0f)
+      val splitXover = splitter.process(ModuleParams(splitterMode = SplitterMode.CROSSOVER, splitCrossoverHz = 400f), pitched)
+      val splitPhase = splitter.process(ModuleParams(splitterMode = SplitterMode.PHASE_SPLIT), s)
+      assertEquals(splitPhase.out1, -splitPhase.out2, 0.001f)
+
+      val aOut = classA.process(ModuleParams(preampGain = 2.5f, classASag = 0.5f), splitXover.out1, 0f)
+      val dOut = classD.process(ModuleParams(ampCh1Gain = 0.8f, ampCh2Gain = 0.5f), splitXover.out2, s)
+      val fOut = fuzz.process(ModuleParams(driveGain = 4.2f, fuzzBite = 0.6f), s, 0f)
+      val bOut = bridge.process(ModuleParams(preampGain = 2.0f), aOut.out, dOut.out)
+      assertEquals(bOut.btlOut, -bOut.invOut, 0.001f)
+      assertTrue(fOut.isFinite() && bOut.btlOut.isFinite())
+      outSum += abs(bOut.btlOut) + abs(fOut)
+    }
+    assertTrue("All amp stages deliver audible finite output", outSum > 20f)
+  }
+
+  @Test
+  fun subCircuitCustomAmpEvaluatesInternalGraph() {
+    val sr = 44100f
+    val sub = SubCircuitDsp(sr, depth = 1)
+    val def =
+      CustomAmpDefinition(
+        id = "test_sub",
+        name = "Test Tube Stack",
+        inputCount = 1,
+        outputCount = 1,
+        internalModules =
+          listOf(
+            SynthModule("s1", ModuleType.PREAMP, 0f, 0f),
+            SynthModule("s2", ModuleType.DIODE_CLIPPER, 100f, 0f),
+          ),
+        internalWires = listOf(WireConnection("sw1", "s1", "out", "s2", "in")),
+        inputRoutes = mapOf("in_1" to listOf(SubPortTarget("s1", "in"))),
+        outputRoutes = mapOf("out_1" to SubPortTarget("s2", "out")),
+      )
+    val osc = OscillatorDsp(sr)
+    var energy = 0f
+    for (i in 0 until 600) {
+      val s = osc.process(ModuleParams(waveform = WaveformType.SINE, frequencyHz = 180f, level = 0.6f), 0f)
+      val outs = sub.process(def, defaultParamsFor(ModuleType.CUSTOM_AMP), mapOf("in_1" to s))
+      val y = outs["out_1"] ?: 0f
+      assertTrue(y.isFinite())
+      energy += abs(y)
+    }
+    assertTrue("SubCircuit processes audio cleanly", energy > 20f)
+  }
+
+  @Test
+  fun viewModelStartsMutedEditsMixerPackagesSubCircuitAndSavesWithOverwriteAndAutosave() {
+    val tempDir = java.nio.file.Files.createTempDirectory("wavecircuit_test").toFile()
+    try {
+      val storage = CircuitStorage(tempDir)
+      val vm = CircuitViewModel(storage)
+
+      // Never auto-play audio on launch
+      assertFalse("Must start paused to prevent startup high-frequency sound", vm.uiState.value.audioPlaying)
+
+      // Add Mixer and dynamically edit channel count 2 -> 5 -> 2
+      vm.addModule(ModuleType.MIXER)
+      val mixerId = vm.uiState.value.selectedModuleId!!
+      vm.setMixerChannels(mixerId, 5)
+      val mixer5 = vm.uiState.value.modules.first { it.id == mixerId }
+      assertEquals(6, mixer5.ports.size) // 5 inputs + 1 out
+      vm.setMixerChannels(mixerId, 2)
+      val mixer2 = vm.uiState.value.modules.first { it.id == mixerId }
+      assertEquals(3, mixer2.ports.size)
+
+      // Package current bench into a Custom Amp SubCircuit
+      val customDef = vm.buildCustomAmpFromCurrentBench("Bench IC", 0xFF008DA8L)
+      assertTrue(customDef != null && customDef.internalModules.isNotEmpty())
+      vm.saveAndDropCustomAmp(customDef!!, dropOnBench = true)
+      assertTrue(vm.uiState.value.modules.any { it.type == ModuleType.CUSTOM_AMP })
+
+      // Pan & Zoom and Save as .wvc
+      vm.panAndZoom(45f, -30f, 1.1f)
+      val savedOk = vm.requestSaveCircuit("My Custom Rig", forceOverwrite = false)
+      assertTrue(savedOk)
+      assertTrue(storage.existsByName("My Custom Rig"))
+
+      // Edit and re-save with same name -> must trigger overwrite prompt
+      vm.addModule(ModuleType.PITCH_SHIFTER)
+      val secondSaveImmediate = vm.requestSaveCircuit("My Custom Rig", forceOverwrite = false)
+      assertFalse("Re-saving existing file must ask to overwrite", secondSaveImmediate)
+      assertEquals("My Custom Rig", vm.uiState.value.pendingOverwriteName)
+      vm.confirmOverwriteSave()
+      assertEquals(null, vm.uiState.value.pendingOverwriteName)
+
+      // Verify internal temp autosave restores modules, custom amps, pan, and zoom in fresh ViewModel
+      storage.saveAutosave(
+        WorkspaceAutosaveDocument(
+          currentSaveFileName = vm.uiState.value.currentSaveFileName,
+          activeCircuitName = vm.uiState.value.activePresetName,
+          panX = vm.uiState.value.panX,
+          panY = vm.uiState.value.panY,
+          zoom = vm.uiState.value.zoom,
+          modules = vm.uiState.value.modules,
+          wires = vm.uiState.value.wires,
+          customAmps = vm.uiState.value.customAmps,
+        )
+      )
+      val restoredVm = CircuitViewModel(storage)
+      assertEquals(vm.uiState.value.modules.size, restoredVm.uiState.value.modules.size)
+      assertEquals(vm.uiState.value.panX, restoredVm.uiState.value.panX, 0.01f)
+      assertEquals(vm.uiState.value.panY, restoredVm.uiState.value.panY, 0.01f)
+      assertEquals(vm.uiState.value.zoom, restoredVm.uiState.value.zoom, 0.01f)
+      assertEquals("My Custom Rig", restoredVm.uiState.value.currentSaveDisplayName)
+    } finally {
+      tempDir.deleteRecursively()
+    }
+  }
 }

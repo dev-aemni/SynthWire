@@ -5,20 +5,19 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Draws soft white neumorphic outer shadows (top-left bright highlight + bottom-right soft cool shadow)
- * and a rounded hardware surface fill.
+ * Hardware-accelerated Soft White Neumorphism surface using fast dual-offset GPU drawRoundRect
+ * layers and a crisp top-left bevel highlight (zero CPU shadowLayer blur stalls during 60fps pan/drag).
  */
 fun Modifier.neuRaised(
   cornerRadius: Dp = 14.dp,
-  elevation: Dp = 5.dp,
+  elevation: Dp = 4.dp,
   surfaceColor: Color = LabSurface,
   lightColor: Color = NeuShadowLight,
   darkColor: Color = NeuShadowDark,
@@ -26,29 +25,50 @@ fun Modifier.neuRaised(
   this.drawBehind {
     val radiusPx = cornerRadius.toPx()
     val offsetPx = elevation.toPx()
-    val blurPx = offsetPx * 1.8f
+    val cr = CornerRadius(radiusPx, radiusPx)
 
-    drawIntoCanvas { canvas ->
-      val paintLight = Paint()
-      val fwLight = paintLight.asFrameworkPaint()
-      fwLight.isAntiAlias = true
-      fwLight.color = surfaceColor.toArgb()
-      fwLight.setShadowLayer(blurPx, -offsetPx, -offsetPx, lightColor.toArgb())
-      canvas.drawRoundRect(0f, 0f, size.width, size.height, radiusPx, radiusPx, paintLight)
+    // Soft outer dark bottom-right shadow layers (fast GPU alpha falloff)
+    drawRoundRect(
+      color = darkColor.copy(alpha = 0.28f),
+      topLeft = Offset(offsetPx * 1.15f, offsetPx * 1.15f),
+      size = size,
+      cornerRadius = cr,
+    )
+    drawRoundRect(
+      color = darkColor.copy(alpha = 0.45f),
+      topLeft = Offset(offsetPx * 0.6f, offsetPx * 0.6f),
+      size = size,
+      cornerRadius = cr,
+    )
 
-      val paintDark = Paint()
-      val fwDark = paintDark.asFrameworkPaint()
-      fwDark.isAntiAlias = true
-      fwDark.color = surfaceColor.toArgb()
-      fwDark.setShadowLayer(blurPx, offsetPx, offsetPx, darkColor.toArgb())
-      canvas.drawRoundRect(0f, 0f, size.width, size.height, radiusPx, radiusPx, paintDark)
-    }
+    // Soft bright top-left highlight layer
+    drawRoundRect(
+      color = lightColor.copy(alpha = 0.85f),
+      topLeft = Offset(-offsetPx * 0.65f, -offsetPx * 0.65f),
+      size = size,
+      cornerRadius = cr,
+    )
 
+    // Main tinted faceplate fill
     drawRoundRect(
       color = surfaceColor,
       topLeft = Offset.Zero,
-      size = Size(size.width, size.height),
-      cornerRadius = CornerRadius(radiusPx, radiusPx),
+      size = size,
+      cornerRadius = cr,
+    )
+
+    // Crisp 1dp diagonal bevel rim
+    drawRoundRect(
+      brush =
+        Brush.linearGradient(
+          colors = listOf(lightColor.copy(alpha = 0.95f), darkColor.copy(alpha = 0.45f)),
+          start = Offset.Zero,
+          end = Offset(size.width, size.height),
+        ),
+      topLeft = Offset.Zero,
+      size = size,
+      cornerRadius = cr,
+      style = Stroke(width = 1.dp.toPx()),
     )
   }
 
@@ -61,35 +81,21 @@ fun Modifier.neuInset(
 ): Modifier =
   this.drawBehind {
     val r = cornerRadius.toPx()
+    val cr = CornerRadius(r, r)
     drawRoundRect(
       color = fillColor,
-      cornerRadius = CornerRadius(r, r),
+      cornerRadius = cr,
     )
-    val stroke = 1.5.dp.toPx()
-    // Top & left cool inner edge
-    drawLine(
-      color = NeuShadowDark.copy(alpha = 0.75f),
-      start = Offset(r * 0.4f, stroke * 0.5f),
-      end = Offset(size.width - r * 0.4f, stroke * 0.5f),
-      strokeWidth = stroke,
-    )
-    drawLine(
-      color = NeuShadowDark.copy(alpha = 0.65f),
-      start = Offset(stroke * 0.5f, r * 0.4f),
-      end = Offset(stroke * 0.5f, size.height - r * 0.4f),
-      strokeWidth = stroke,
-    )
-    // Bottom & right bright inner highlight
-    drawLine(
-      color = NeuShadowLight.copy(alpha = 0.9f),
-      start = Offset(r * 0.4f, size.height - stroke * 0.5f),
-      end = Offset(size.width - r * 0.4f, size.height - stroke * 0.5f),
-      strokeWidth = stroke,
-    )
-    drawLine(
-      color = NeuShadowLight.copy(alpha = 0.85f),
-      start = Offset(size.width - stroke * 0.5f, r * 0.4f),
-      end = Offset(size.width - stroke * 0.5f, size.height - r * 0.4f),
-      strokeWidth = stroke,
+    drawRoundRect(
+      brush =
+        Brush.linearGradient(
+          colors = listOf(NeuShadowDark.copy(alpha = 0.72f), NeuShadowLight.copy(alpha = 0.9f)),
+          start = Offset.Zero,
+          end = Offset(size.width, size.height),
+        ),
+      topLeft = Offset.Zero,
+      size = Size(size.width, size.height),
+      cornerRadius = cr,
+      style = Stroke(width = 1.3.dp.toPx()),
     )
   }

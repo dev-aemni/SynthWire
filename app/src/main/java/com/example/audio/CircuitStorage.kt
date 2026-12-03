@@ -1,0 +1,300 @@
+package com.example.audio
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.compose.runtime.Immutable
+import androidx.core.content.FileProvider
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import java.io.File
+
+@Immutable
+data class SavedCircuitSummary(
+  val fileName: String,
+  val displayName: String,
+  val moduleCount: Int,
+  val wireCount: Int,
+  val updatedAtMs: Long,
+)
+
+data class SavedCircuitDocument(
+  val version: Int = 1,
+  val name: String,
+  val updatedAtMs: Long = System.currentTimeMillis(),
+  val panX: Float = 20f,
+  val panY: Float = 54f,
+  val zoom: Float = 0.74f,
+  val modules: List<SynthModule> = emptyList(),
+  val wires: List<WireConnection> = emptyList(),
+  val customAmps: List<CustomAmpDefinition> = emptyList(),
+)
+
+data class WorkspaceAutosaveDocument(
+  val version: Int = 1,
+  val currentSaveFileName: String? = null,
+  val activeCircuitName: String = "Amplifier Machine Rig",
+  val selectedModuleId: String? = null,
+  val selectedWireId: String? = null,
+  val showScope: Boolean = true,
+  val showKeyboard: Boolean = false,
+  val panX: Float = 20f,
+  val panY: Float = 54f,
+  val zoom: Float = 0.74f,
+  val modules: List<SynthModule> = emptyList(),
+  val wires: List<WireConnection> = emptyList(),
+  val customAmps: List<CustomAmpDefinition> = emptyList(),
+)
+
+/**
+ * Stores `.wvc` circuits inside app-private storage (`filesDir/circuits/`),
+ * maintains custom SubCircuit library, and persists internal temp workspace snapshots.
+ */
+class CircuitStorage(private val rootDir: File) {
+  companion object {
+    const val WVC_EXTENSION = ".wvc"
+
+    fun fromContext(context: Context): CircuitStorage =
+      CircuitStorage(context.applicationContext.filesDir)
+  }
+
+  private val moshi: Moshi =
+    Moshi.Builder()
+      .addLast(KotlinJsonAdapterFactory())
+      .build()
+
+  private val savedAdapter = moshi.adapter(SavedCircuitDocument::class.java).indent("  ")
+  private val autosaveAdapter = moshi.adapter(WorkspaceAutosaveDocument::class.java)
+  private val customAmpListType = Types.newParameterizedType(List::class.java, CustomAmpDefinition::class.java)
+  private val customAmpListAdapter = moshi.adapter<List<CustomAmpDefinition>>(customAmpListType)
+
+  val circuitsDir: File
+    get() = File(rootDir, "circuits").apply { if (!exists()) mkdirs() }
+
+  private val autosaveFile: File
+    get() = File(rootDir, "workspace_autosave.json")
+
+  private val customAmpsFile: File
+    get() = File(rootDir, "custom_amps_library.json")
+
+  fun sanitizeName(raw: String): String {
+    val cleaned = raw.trim().replace(Regex("[/\\\\:*?\"<>|\\n\\r\\t]+"), "_").trim('_', ' ')
+    return cleaned.ifBlank { "Untitled Circuit" }
+  }
+
+  fun fileNameForCircuitName(name: String): String {
+    val clean = sanitizeName(name)
+    return if (clean.endsWith(WVC_EXTENSION, ignoreCase = true)) clean else "$clean$WVC_EXTENSION"
+  }
+
+  fun existsByName(name: String): Boolean {
+    val file = File(circuitsDir, fileNameForCircuitName(name))
+    return file.exists()
+  }
+
+  fun saveCircuit(doc: SavedCircuitDocument): File {
+    val safeName = sanitizeName(doc.name)
+    val file = File(circuitsDir, fileNameForCircuitName(safeName))
+    val normalizedDoc = doc.copy(name = safeName, updatedAtMs = System.currentTimeMillis())
+    val json = savedAdapter.toJson(normalizedDoc)
+    file.writeText(json, Charsets.UTF_8)
+    return file
+  }
+
+  fun listSavedCircuits(): List<SavedCircuitSummary> {
+    val files = circuitsDir.listFiles { f -> f.isFile && f.name.endsWith(WVC_EXTENSION, ignoreCase = true) }
+      ?: return emptyList()
+    return files
+      .mapNotNull { f ->
+        try {
+          val doc = savedAdapter.fromJson(f.readText(Charsets.UTF_8)) ?: return@mapNotNull null
+          SavedCircuitSummary(
+            fileName = f.name,
+            displayName = doc.name.ifBlank { f.name.removeSuffix(WVC_EXTENSION) },
+            moduleCount = doc.modules.size,
+            wireCount = doc.wires.size,
+            updatedAtMs = doc.updatedAtMs,
+          )
+        } catch (_: Throwable) {
+          null
+        }
+      }
+      .sortedByDescending { it.updatedAtMs }
+  }
+
+  fun loadCircuitByFileName(fileName: String): SavedCircuitDocument? {
+    val file = File(circuitsDir, fileName)
+    if (!file.exists()) return null
+    return try {
+      savedAdapter.fromJson(file.readText(Charsets.UTF_8))
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  fun deleteCircuit(fileName: String): Boolean {
+    val file = File(circuitsDir, fileName)
+    return file.exists() && file.delete()
+  }
+
+  fun getCircuitFile(fileName: String): File? {
+    val file = File(circuitsDir, fileName)
+    return if (file.exists()) file else null
+  }
+
+  fun readRawWvc(fileName: String): String? {
+    val file = File(circuitsDir, fileName)
+    return if (file.exists()) file.readText(Charsets.UTF_8) else null
+  }
+
+  fun parseWvcJson(rawJson: String, fallbackName: String): SavedCircuitDocument? {
+    return try {
+      val parsed = savedAdapter.fromJson(rawJson) ?: return null
+      val resolvedName = sanitizeName(parsed.name.ifBlank { fallbackName })
+      parsed.copy(name = resolvedName)
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  @Synchronized
+  fun saveAutosave(doc: WorkspaceAutosaveDocument) {
+    try {
+      val tempFile = File(rootDir, "workspace_autosave.tmp")
+      tempFile.writeText(autosaveAdapter.toJson(doc), Charsets.UTF_8)
+      if (!tempFile.renameTo(autosaveFile)) {
+        autosaveFile.writeText(tempFile.readText(Charsets.UTF_8), Charsets.UTF_8)
+        tempFile.delete()
+      }
+    } catch (_: Throwable) {
+    }
+  }
+
+  @Synchronized
+  fun loadAutosave(): WorkspaceAutosaveDocument? {
+    if (!autosaveFile.exists()) return null
+    return try {
+      autosaveAdapter.fromJson(autosaveFile.readText(Charsets.UTF_8))
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  @Synchronized
+  fun saveCustomAmpsLibrary(list: List<CustomAmpDefinition>) {
+    try {
+      customAmpsFile.writeText(customAmpListAdapter.toJson(list), Charsets.UTF_8)
+    } catch (_: Throwable) {
+    }
+  }
+
+  @Synchronized
+  fun loadCustomAmpsLibrary(): List<CustomAmpDefinition> {
+    if (!customAmpsFile.exists()) return emptyList()
+    return try {
+      customAmpListAdapter.fromJson(customAmpsFile.readText(Charsets.UTF_8)).orEmpty()
+    } catch (_: Throwable) {
+      emptyList()
+    }
+  }
+}
+
+object CircuitFileIo {
+  fun shareWvcFile(context: Context, storage: CircuitStorage, fileName: String): Boolean {
+    val file = storage.getCircuitFile(fileName) ?: return false
+    return try {
+      val uri =
+        FileProvider.getUriForFile(
+          context,
+          "${context.packageName}.fileprovider",
+          file,
+        )
+      val intent =
+        Intent(Intent.ACTION_SEND).apply {
+          type = "application/octet-stream"
+          putExtra(Intent.EXTRA_STREAM, uri)
+          putExtra(Intent.EXTRA_SUBJECT, fileName)
+          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+      val chooser = Intent.createChooser(intent, "Export $fileName")
+      chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(chooser)
+      true
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  fun downloadWvcToPublicDownloads(
+    context: Context,
+    storage: CircuitStorage,
+    fileName: String,
+  ): Boolean {
+    val content = storage.readRawWvc(fileName) ?: return false
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    return try {
+      val resolver = context.contentResolver
+      val values =
+        ContentValues().apply {
+          put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+          put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+          put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/WaveCircuit")
+          put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+      val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+      resolver.openOutputStream(itemUri)?.use { out ->
+        out.write(content.toByteArray(Charsets.UTF_8))
+      } ?: return false
+      values.clear()
+      values.put(MediaStore.Downloads.IS_PENDING, 0)
+      resolver.update(itemUri, values, null, null)
+      true
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  fun exportWvcToUri(
+    context: Context,
+    storage: CircuitStorage,
+    fileName: String,
+    destUri: Uri,
+  ): Boolean {
+    val content = storage.readRawWvc(fileName) ?: return false
+    return try {
+      context.contentResolver.openOutputStream(destUri)?.use { out ->
+        out.write(content.toByteArray(Charsets.UTF_8))
+      } != null
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  fun importWvcFromUri(
+    context: Context,
+    storage: CircuitStorage,
+    uri: Uri,
+  ): SavedCircuitDocument? {
+    val raw =
+      try {
+        context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+      } catch (_: Throwable) {
+        null
+      } ?: return null
+
+    var displayName = "Imported Circuit"
+    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+      val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+      if (idx >= 0 && cursor.moveToFirst()) {
+        displayName = cursor.getString(idx).removeSuffix(CircuitStorage.WVC_EXTENSION)
+      }
+    }
+    return storage.parseWvcJson(raw, displayName)
+  }
+}

@@ -21,7 +21,12 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -38,6 +43,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.InkPrimary
@@ -53,35 +60,50 @@ import com.example.ui.theme.neuRaised
 
 private data class ModuleCatalogEntry(
   val type: ModuleType,
-  val summary: String,
+  val tag: String,
 )
 
 private val moduleCatalog =
   listOf(
-    ModuleCatalogEntry(ModuleType.AUDIO_FILE, "MP3 / WAV file audio source + loop/speed"),
-    ModuleCatalogEntry(ModuleType.AC_GENERATOR, "AC Sine/Sq/Tri/Saw/Pulse wave gen (0.5–5kHz)"),
-    ModuleCatalogEntry(ModuleType.RESISTOR, "Resistor (100 Ω – 50 kΩ) voltage divider"),
-    ModuleCatalogEntry(ModuleType.CAPACITOR_NP, "Non-polarized Cap (nF–µF) HPF / LPF"),
-    ModuleCatalogEntry(ModuleType.CAPACITOR_POL, "Polarized Electrolytic Cap (+ → - / - → +)"),
-    ModuleCatalogEntry(ModuleType.INDUCTOR, "Inductor coil (1–500 mH) Choke / Shunt"),
-    ModuleCatalogEntry(ModuleType.NPN_TRANSISTOR, "NPN BJT (C/B/E) bias amp & overdrive"),
-    ModuleCatalogEntry(ModuleType.OSCILLATOR, "Synth VCO: Sine, Saw, Square, Tri + FM"),
-    ModuleCatalogEntry(ModuleType.FILTER, "Resonant VCF: LPF / HPF / BPF + Cutoff CV"),
-    ModuleCatalogEntry(ModuleType.BASS, "Low-shelf Bass EQ (-18 to +18 dB)"),
-    ModuleCatalogEntry(ModuleType.TREBLE, "High-shelf Treble EQ (-18 to +18 dB)"),
-    ModuleCatalogEntry(ModuleType.ENVELOPE, "ADSR VCA & Envelope CV Generator"),
-    ModuleCatalogEntry(ModuleType.LFO, "Sub-audio LFO modulator (0.1–20 Hz)"),
-    ModuleCatalogEntry(ModuleType.MIXER, "2-channel summing signal mixer"),
-    ModuleCatalogEntry(ModuleType.DELAY, "Echo / feedback delay line"),
-    ModuleCatalogEntry(ModuleType.AUDIO_IN, "Main Audio Input (Mic / MP3 / Pluck / Noise)"),
-    ModuleCatalogEntry(ModuleType.AUDIO_OUT, "Main Audio Output (Master Speaker Pin)"),
+    ModuleCatalogEntry(ModuleType.AMPLIFIER_MACHINE, "Multi-In Amp"),
+    ModuleCatalogEntry(ModuleType.CLASS_A_AMP, "Tube Class-A"),
+    ModuleCatalogEntry(ModuleType.CLASS_D_AMP, "Hi-Fi Class-D"),
+    ModuleCatalogEntry(ModuleType.FUZZ_AMP, "Overdrive Stack"),
+    ModuleCatalogEntry(ModuleType.BRIDGE_AMP, "Push-Pull BTL"),
+    ModuleCatalogEntry(ModuleType.PITCH_SHIFTER, "Pitch Shift"),
+    ModuleCatalogEntry(ModuleType.SIGNAL_SPLITTER, "1→2 Divider"),
+    ModuleCatalogEntry(ModuleType.MIXER, "2–6 Ch Mix"),
+    ModuleCatalogEntry(ModuleType.PREAMP, "Grid Preamp"),
+    ModuleCatalogEntry(ModuleType.POTENTIOMETER, "Log Pot"),
+    ModuleCatalogEntry(ModuleType.DIODE_CLIPPER, "Si/Ge/LED"),
+    ModuleCatalogEntry(ModuleType.TRANSFORMER, "Step-Up"),
+    ModuleCatalogEntry(ModuleType.SPEAKER_CAB, "Cab Mic"),
+    ModuleCatalogEntry(ModuleType.AUDIO_FILE, "MP3 / WAV"),
+    ModuleCatalogEntry(ModuleType.AC_GENERATOR, "AC Wave"),
+    ModuleCatalogEntry(ModuleType.RESISTOR, "100Ω–50k"),
+    ModuleCatalogEntry(ModuleType.CAPACITOR_NP, "Non-Pol"),
+    ModuleCatalogEntry(ModuleType.CAPACITOR_POL, "Polarized"),
+    ModuleCatalogEntry(ModuleType.INDUCTOR, "1–500 mH"),
+    ModuleCatalogEntry(ModuleType.NPN_TRANSISTOR, "C / B / E"),
+    ModuleCatalogEntry(ModuleType.OSCILLATOR, "Synth VCO"),
+    ModuleCatalogEntry(ModuleType.FILTER, "LPF/HPF/BPF"),
+    ModuleCatalogEntry(ModuleType.BASS, "Low Shelf"),
+    ModuleCatalogEntry(ModuleType.TREBLE, "High Shelf"),
+    ModuleCatalogEntry(ModuleType.ENVELOPE, "ADSR VCA"),
+    ModuleCatalogEntry(ModuleType.LFO, "0.1–20 Hz"),
+    ModuleCatalogEntry(ModuleType.DELAY, "Echo Line"),
+    ModuleCatalogEntry(ModuleType.AUDIO_IN, "Main In"),
+    ModuleCatalogEntry(ModuleType.AUDIO_OUT, "Main Out"),
   )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddModuleBottomSheet(
+  customAmps: List<CustomAmpDefinition> = emptyList(),
   onDismiss: () -> Unit,
   onSelectModule: (ModuleType) -> Unit,
+  onSelectCustomAmp: (CustomAmpDefinition) -> Unit = {},
+  onOpenCustomAmpMaker: () -> Unit = {},
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   ModalBottomSheet(
@@ -95,66 +117,119 @@ fun AddModuleBottomSheet(
         Modifier
           .fillMaxWidth()
           .navigationBarsPadding()
-          .padding(horizontal = 16.dp, vertical = 8.dp)
+          .padding(horizontal = 14.dp, vertical = 6.dp)
     ) {
-      Text(
-        text = "ADD CIRCUIT COMPONENT",
-        style = MaterialTheme.typography.titleMedium,
-        color = InkPrimary,
-      )
-      Text(
-        text = "Tap any electronic component or synth module to place it on the bench.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = InkSecondary,
-      )
-      Spacer(Modifier.height(12.dp))
-      LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 156.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxWidth().height(380.dp),
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
       ) {
-        items(moduleCatalog) { item ->
-          val accent = CircuitGeometry.accentColorFor(item.type)
+        Text(
+          text = "PARTS & MODULES",
+          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+          color = InkPrimary,
+        )
+        FilterChip(
+          selected = false,
+          onClick = {
+            onDismiss()
+            onOpenCustomAmpMaker()
+          },
+          leadingIcon = { Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(15.dp)) },
+          label = { Text("+ Custom Amp IC", style = MaterialTheme.typography.labelSmall) },
+          colors = FilterChipDefaults.filterChipColors(labelColor = PhosphorCyan),
+        )
+      }
+
+      Spacer(Modifier.height(8.dp))
+      LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 104.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().height(420.dp),
+      ) {
+        // User's Custom Amp SubCircuit ICs
+        items(customAmps, key = { "ca_${it.id}" }) { def ->
+          val accent = Color(def.accentArgb.toInt())
           Box(
             modifier =
               Modifier
                 .fillMaxWidth()
-                .neuRaised(cornerRadius = 14.dp, elevation = 4.dp, surfaceColor = LabSurface)
-                .clip(RoundedCornerShape(14.dp))
+                .neuRaised(cornerRadius = 12.dp, elevation = 3.dp, surfaceColor = LabSurfaceElevated)
+                .border(1.dp, accent.copy(alpha = 0.48f), RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(12.dp))
+                .clickable {
+                  onSelectCustomAmp(def)
+                  onDismiss()
+                },
+          ) {
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp),
+            ) {
+              ComponentBadgeGlyph(type = ModuleType.CUSTOM_AMP, accent = accent, modifier = Modifier.size(22.dp))
+              Spacer(Modifier.height(5.dp))
+              Text(
+                text = def.name,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
+                color = InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+              )
+              Text(
+                text = "${def.inputCount}→${def.outputCount} Sub",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                color = accent,
+                maxLines = 1,
+              )
+            }
+          }
+        }
+
+        // Standard Parts & Amplifiers Grid
+        items(moduleCatalog, key = { it.type.name }) { item ->
+          val accent = CircuitGeometry.accentColorFor(item.type)
+          val surface = CircuitGeometry.cardSurfaceColorFor(item.type, selected = false)
+          Box(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .neuRaised(cornerRadius = 12.dp, elevation = 3.dp, surfaceColor = surface)
+                .border(0.8.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .testTag("add_module_${item.type.name.lowercase()}")
                 .clickable {
                   onSelectModule(item.type)
                   onDismiss()
                 },
           ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                  modifier =
-                    Modifier
-                      .size(9.dp)
-                      .clip(RoundedCornerShape(3.dp))
-                      .background(accent)
-                )
-                Spacer(Modifier.width(7.dp))
-                Text(
-                  text = item.type.title,
-                  style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                  color = InkPrimary,
-                )
-              }
-              Spacer(Modifier.height(4.dp))
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp),
+            ) {
+              ComponentBadgeGlyph(type = item.type, accent = accent, modifier = Modifier.size(22.dp))
+              Spacer(Modifier.height(5.dp))
               Text(
-                text = item.summary,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.5.sp),
+                text = item.type.title,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
+                color = InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+              )
+              Text(
+                text = item.tag,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                 color = InkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
             }
           }
         }
       }
-      Spacer(Modifier.height(12.dp))
+      Spacer(Modifier.height(10.dp))
     }
   }
 }
@@ -186,7 +261,7 @@ fun PresetsBottomSheet(
         color = InkPrimary,
       )
       Text(
-        text = "Load an analog electronics bench or modular synth patch.",
+        text = "Load a starter rig, dual-amp crossover, or electronics bench.",
         style = MaterialTheme.typography.bodyMedium,
         color = InkSecondary,
       )
@@ -203,7 +278,7 @@ fun PresetsBottomSheet(
                 .fillMaxWidth()
                 .neuRaised(
                   cornerRadius = 14.dp,
-                  elevation = 4.dp,
+                  elevation = 3.dp,
                   surfaceColor = if (active) LabSurfaceElevated else LabSurface,
                 )
                 .then(
@@ -263,7 +338,7 @@ fun MiniKeyboardStrip(
     modifier =
       modifier
         .fillMaxWidth()
-        .neuRaised(cornerRadius = 14.dp, elevation = 5.dp, surfaceColor = LabSurface),
+        .neuRaised(cornerRadius = 14.dp, elevation = 4.dp, surfaceColor = LabSurface),
   ) {
     Row(
       horizontalArrangement = Arrangement.spacedBy(5.dp),

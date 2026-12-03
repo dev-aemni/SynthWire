@@ -22,13 +22,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,7 +49,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -54,7 +58,6 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.LabInset
-import com.example.ui.theme.LabSurface
 import com.example.ui.theme.LabSurfaceBorder
 import com.example.ui.theme.LabSurfaceElevated
 import com.example.ui.theme.SignalAmber
@@ -64,6 +67,7 @@ import com.example.ui.theme.neuInset
 import com.example.ui.theme.neuRaised
 import kotlin.math.ln
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 @Composable
 fun SelectedWireBar(
@@ -79,7 +83,7 @@ fun SelectedWireBar(
     modifier =
       modifier
         .fillMaxWidth()
-        .neuRaised(cornerRadius = 18.dp, elevation = 6.dp, surfaceColor = LabSurfaceElevated)
+        .neuRaised(cornerRadius = 18.dp, elevation = 5.dp, surfaceColor = LabSurfaceElevated)
         .border(1.dp, SignalMagenta.copy(alpha = 0.55f), RoundedCornerShape(18.dp)),
   ) {
     Row(
@@ -99,18 +103,15 @@ fun SelectedWireBar(
           color = InkPrimary,
         )
       }
-      Button(
+      IconButton(
         onClick = onDisconnect,
-        colors =
-          ButtonDefaults.buttonColors(
-            containerColor = SignalMagenta.copy(alpha = 0.14f),
-            contentColor = SignalMagenta,
-          ),
-        modifier = Modifier.height(48.dp).testTag("disconnect_wire_button"),
+        modifier =
+          Modifier
+            .size(48.dp)
+            .neuInset(cornerRadius = 12.dp, fillColor = SignalMagenta.copy(alpha = 0.14f))
+            .testTag("disconnect_wire_button"),
       ) {
-        Icon(Icons.Rounded.LinkOff, contentDescription = "Disconnect Wire", modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text("Cut Wire", style = MaterialTheme.typography.labelMedium)
+        Icon(Icons.Rounded.LinkOff, contentDescription = "Cut Wire", tint = SignalMagenta)
       }
       IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
         Icon(Icons.Rounded.Close, contentDescription = "Close", tint = InkSecondary)
@@ -128,39 +129,38 @@ fun ModuleInspectorPanel(
   onPickAudioFile: () -> Unit,
   onRestartAudioFile: () -> Unit,
   onUpdateParams: ((ModuleParams) -> ModuleParams) -> Unit,
+  onSetMixerChannels: (Int) -> Unit = {},
+  onOpenCustomAmpMaker: () -> Unit = {},
   onTriggerEnvelope: () -> Unit,
   onDeleteModule: () -> Unit,
   onClose: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val accent = CircuitGeometry.accentColorFor(module.type)
+  val accent = CircuitGeometry.accentColorFor(module)
+  val surface = CircuitGeometry.cardSurfaceColorFor(module, selected = true)
   val p = module.params
 
   Box(
     modifier =
       modifier
         .fillMaxWidth()
-        .neuRaised(cornerRadius = 20.dp, elevation = 7.dp, surfaceColor = LabSurface)
-        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(20.dp)),
+        .neuRaised(cornerRadius = 20.dp, elevation = 5.dp, surfaceColor = surface)
+        .border(1.dp, accent.copy(alpha = 0.48f), RoundedCornerShape(20.dp)),
   ) {
     Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-      // Inspector Header
+      // Inspector Header with matching Component Glyph
       Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth(),
       ) {
-        Box(
-          modifier =
-            Modifier
-              .size(10.dp)
-              .clip(RoundedCornerShape(3.dp))
-              .background(accent)
-        )
+        ComponentBadgeGlyph(type = module.type, accent = accent)
         Spacer(Modifier.width(8.dp))
         Text(
-          text = module.type.title.uppercase(),
+          text = module.displayTitle().uppercase(),
           style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
           color = InkPrimary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f),
         )
         if (!module.type.isSingleton) {
@@ -185,647 +185,1484 @@ fun ModuleInspectorPanel(
         modifier =
           Modifier
             .fillMaxWidth()
-            .heightIn(max = 190.dp)
+            .heightIn(max = 205.dp)
             .verticalScroll(rememberScrollState()),
       ) {
         when (module.type) {
-          ModuleType.AUDIO_IN -> {
-            Row(
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              modifier = Modifier.horizontalScroll(rememberScrollState()),
-            ) {
-              InputSourceMode.entries.forEach { mode ->
-                val selected = p.inputSource == mode
-                FilterChip(
-                  selected = selected,
-                  onClick = {
-                    when (mode) {
-                      InputSourceMode.MICROPHONE -> {
-                        onUpdateParams { it.copy(inputSource = mode) }
-                        if (!micPermissionGranted) onRequestMicPermission()
-                      }
-                      InputSourceMode.AUDIO_FILE -> {
-                        onUpdateParams { it.copy(inputSource = mode) }
-                        if (p.fileName.isBlank()) onPickAudioFile()
-                      }
-                      else -> onUpdateParams { it.copy(inputSource = mode) }
-                    }
-                  },
-                  leadingIcon =
-                    when (mode) {
-                      InputSourceMode.MICROPHONE -> {
-                        { Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                      }
-                      InputSourceMode.AUDIO_FILE -> {
-                        { Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                      }
-                      else -> null
-                    },
-                  label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
-                  colors =
-                    FilterChipDefaults.filterChipColors(
-                      selectedContainerColor = SignalEmerald.copy(alpha = 0.18f),
-                      selectedLabelColor = SignalEmerald,
-                      selectedLeadingIconColor = SignalEmerald,
-                    ),
-                  modifier = Modifier.testTag("input_mode_${mode.name.lowercase()}"),
-                )
-              }
-            }
-            if (p.inputSource == InputSourceMode.AUDIO_FILE) {
-              AudioFileControlRow(
-                fileName = p.fileName,
-                durationSec = p.fileDurationSec,
-                decoding = decodingFile,
-                fileLoop = p.fileLoop,
-                accent = accent,
-                onPickFile = onPickAudioFile,
-                onRestart = onRestartAudioFile,
-                onToggleLoop = { onUpdateParams { it.copy(fileLoop = !it.fileLoop) } },
-              )
-            }
-            ParamSlider(
-              label = "Input Gain",
-              valueText = "${(p.inputGain * 100).toInt()}%",
-              value = p.inputGain,
-              range = 0f..1.5f,
+          ModuleType.AMPLIFIER_MACHINE,
+          ModuleType.CLASS_A_AMP,
+          ModuleType.CLASS_D_AMP,
+          ModuleType.FUZZ_AMP,
+          ModuleType.BRIDGE_AMP,
+          ModuleType.CUSTOM_AMP ->
+            AmplifierInspectorSection(
+              type = module.type,
+              p = p,
               accent = accent,
-              testTag = "slider_input_gain",
-            ) { v -> onUpdateParams { it.copy(inputGain = v) } }
-          }
-
-          ModuleType.AUDIO_FILE -> {
-            AudioFileControlRow(
-              fileName = p.fileName,
-              durationSec = p.fileDurationSec,
-              decoding = decodingFile,
-              fileLoop = p.fileLoop,
-              accent = accent,
-              onPickFile = onPickAudioFile,
-              onRestart = onRestartAudioFile,
-              onToggleLoop = { onUpdateParams { it.copy(fileLoop = !it.fileLoop) } },
+              onUpdateParams = onUpdateParams,
+              onOpenCustomAmpMaker = onOpenCustomAmpMaker,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+
+          ModuleType.PITCH_SHIFTER,
+          ModuleType.SIGNAL_SPLITTER ->
+            PitchAndSplitterInspectorSection(
+              type = module.type,
+              p = p,
+              accent = accent,
+              onUpdateParams = onUpdateParams,
+            )
+
+          ModuleType.PREAMP,
+          ModuleType.POTENTIOMETER,
+          ModuleType.DIODE_CLIPPER,
+          ModuleType.TRANSFORMER,
+          ModuleType.SPEAKER_CAB,
+          ModuleType.RESISTOR,
+          ModuleType.CAPACITOR_NP,
+          ModuleType.CAPACITOR_POL,
+          ModuleType.INDUCTOR,
+          ModuleType.NPN_TRANSISTOR ->
+            AnalogAndPassiveInspectorSection(
+              type = module.type,
+              p = p,
+              accent = accent,
+              onUpdateParams = onUpdateParams,
+            )
+
+          ModuleType.AUDIO_IN,
+          ModuleType.AUDIO_FILE,
+          ModuleType.AUDIO_OUT,
+          ModuleType.AC_GENERATOR ->
+            SourceIoInspectorSection(
+              type = module.type,
+              p = p,
+              accent = accent,
+              micPermissionGranted = micPermissionGranted,
+              decodingFile = decodingFile,
+              onRequestMicPermission = onRequestMicPermission,
+              onPickAudioFile = onPickAudioFile,
+              onRestartAudioFile = onRestartAudioFile,
+              onUpdateParams = onUpdateParams,
+            )
+
+          ModuleType.OSCILLATOR,
+          ModuleType.LFO,
+          ModuleType.ENVELOPE,
+          ModuleType.FILTER,
+          ModuleType.BASS,
+          ModuleType.TREBLE,
+          ModuleType.MIXER,
+          ModuleType.DELAY ->
+            SynthAndEffectInspectorSection(
+              module = module,
+              p = p,
+              accent = accent,
+              onUpdateParams = onUpdateParams,
+              onSetMixerChannels = onSetMixerChannels,
+              onTriggerEnvelope = onTriggerEnvelope,
+            )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun AmplifierInspectorSection(
+  type: ModuleType,
+  p: ModuleParams,
+  accent: Color,
+  onUpdateParams: ((ModuleParams) -> ModuleParams) -> Unit,
+  onOpenCustomAmpMaker: () -> Unit,
+) {
+  when (type) {
+    ModuleType.AMPLIFIER_MACHINE -> {
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+      ) {
+        AmpVoicing.entries.forEach { v ->
+          FilterChip(
+            selected = p.ampVoicing == v,
+            onClick = { onUpdateParams { it.copy(ampVoicing = v) } },
+            label = { Text(v.label, style = MaterialTheme.typography.labelSmall) },
+            colors =
+              FilterChipDefaults.filterChipColors(
+                selectedContainerColor = accent.copy(alpha = 0.20f),
+                selectedLabelColor = accent,
+              ),
+          )
+        }
+        FilterChip(
+          selected = p.ampPitchSemitones == 0f && p.ampSpeed == 1f,
+          onClick = { onUpdateParams { it.copy(ampPitchSemitones = 0f, ampSpeed = 1f) } },
+          leadingIcon = { Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(15.dp)) },
+          label = { Text("Pitch/Spd", style = MaterialTheme.typography.labelSmall) },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = accent.copy(alpha = 0.16f),
+              selectedLabelColor = accent,
+            ),
+        )
+        FilterChip(
+          selected = p.ampBassDb == 0f && p.ampMidDb == 0f && p.ampTrebleDb == 0f,
+          onClick = { onUpdateParams { it.copy(ampBassDb = 0f, ampMidDb = 0f, ampTrebleDb = 0f) } },
+          label = { Text("Flat EQ", style = MaterialTheme.typography.labelSmall) },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = accent.copy(alpha = 0.16f),
+              selectedLabelColor = accent,
+            ),
+        )
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          val st = p.ampPitchSemitones.roundToInt()
+          ParamSlider(
+            label = "Pitch",
+            valueText = if (st > 0) "+$st st" else "$st st",
+            value = p.ampPitchSemitones,
+            range = -12f..12f,
+            accent = accent,
+            testTag = "slider_amp_pitch",
+          ) { v -> onUpdateParams { it.copy(ampPitchSemitones = v.roundToInt().toFloat()) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Speed",
+            valueText = "${"%.2f".format(p.ampSpeed)}x",
+            value = p.ampSpeed,
+            range = 0.5f..2.0f,
+            accent = accent,
+            testTag = "slider_amp_speed",
+          ) { v -> onUpdateParams { it.copy(ampSpeed = v) } }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Bass",
+            valueText = "${if (p.ampBassDb >= 0) "+" else ""}${"%.1f".format(p.ampBassDb)} dB",
+            value = p.ampBassDb,
+            range = -18f..18f,
+            accent = accent,
+            testTag = "slider_amp_bass",
+          ) { v -> onUpdateParams { it.copy(ampBassDb = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Mid",
+            valueText = "${if (p.ampMidDb >= 0) "+" else ""}${"%.1f".format(p.ampMidDb)} dB",
+            value = p.ampMidDb,
+            range = -12f..12f,
+            accent = accent,
+            testTag = "slider_amp_mid",
+          ) { v -> onUpdateParams { it.copy(ampMidDb = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Treble",
+            valueText = "${if (p.ampTrebleDb >= 0) "+" else ""}${"%.1f".format(p.ampTrebleDb)} dB",
+            value = p.ampTrebleDb,
+            range = -18f..18f,
+            accent = accent,
+            testTag = "slider_amp_treble",
+          ) { v -> onUpdateParams { it.copy(ampTrebleDb = v) } }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Tube Drive",
+            valueText = "${"%.1f".format(p.driveGain)}x",
+            value = p.driveGain,
+            range = 0.4f..4.5f,
+            accent = accent,
+            testTag = "slider_amp_drive",
+          ) { v -> onUpdateParams { it.copy(driveGain = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Master Vol",
+            valueText = "${(p.ampMasterVol * 100).toInt()}%",
+            value = p.ampMasterVol,
+            range = 0f..1.3f,
+            accent = accent,
+            testTag = "slider_amp_master",
+          ) { v -> onUpdateParams { it.copy(ampMasterVol = v) } }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Ch 1",
+            valueText = "${(p.ampCh1Gain * 100).toInt()}%",
+            value = p.ampCh1Gain,
+            range = 0f..1.4f,
+            accent = accent,
+            testTag = "slider_amp_ch1",
+          ) { v -> onUpdateParams { it.copy(ampCh1Gain = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Ch 2",
+            valueText = "${(p.ampCh2Gain * 100).toInt()}%",
+            value = p.ampCh2Gain,
+            range = 0f..1.4f,
+            accent = accent,
+            testTag = "slider_amp_ch2",
+          ) { v -> onUpdateParams { it.copy(ampCh2Gain = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Aux",
+            valueText = "${(p.ampAuxGain * 100).toInt()}%",
+            value = p.ampAuxGain,
+            range = 0f..1.4f,
+            accent = accent,
+            testTag = "slider_amp_aux",
+          ) { v -> onUpdateParams { it.copy(ampAuxGain = v) } }
+        }
+      }
+    }
+
+    ModuleType.CLASS_A_AMP -> {
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Triode Gain",
+            valueText = "${"%.1f".format(p.preampGain)}x",
+            value = p.preampGain,
+            range = 0.5f..8f,
+            accent = accent,
+            testTag = "slider_cla_gain",
+          ) { v -> onUpdateParams { it.copy(preampGain = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Tube Sag",
+            valueText = "${(p.classASag * 100).toInt()}%",
+            value = p.classASag,
+            range = 0f..1.2f,
+            accent = accent,
+            testTag = "slider_cla_sag",
+          ) { v -> onUpdateParams { it.copy(classASag = v) } }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Bass",
+            valueText = "${p.ampBassDb.toInt()} dB",
+            value = p.ampBassDb,
+            range = -16f..16f,
+            accent = accent,
+            testTag = "slider_cla_bass",
+          ) { v -> onUpdateParams { it.copy(ampBassDb = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Treble",
+            valueText = "${p.ampTrebleDb.toInt()} dB",
+            value = p.ampTrebleDb,
+            range = -16f..16f,
+            accent = accent,
+            testTag = "slider_cla_treble",
+          ) { v -> onUpdateParams { it.copy(ampTrebleDb = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Master",
+            valueText = "${(p.ampMasterVol * 100).toInt()}%",
+            value = p.ampMasterVol,
+            range = 0f..1.3f,
+            accent = accent,
+            testTag = "slider_cla_master",
+          ) { v -> onUpdateParams { it.copy(ampMasterVol = v) } }
+        }
+      }
+    }
+
+    ModuleType.CLASS_D_AMP -> {
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "In A",
+            valueText = "${(p.ampCh1Gain * 100).toInt()}%",
+            value = p.ampCh1Gain,
+            range = 0f..1.4f,
+            accent = accent,
+            testTag = "slider_cld_ina",
+          ) { v -> onUpdateParams { it.copy(ampCh1Gain = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "In B",
+            valueText = "${(p.ampCh2Gain * 100).toInt()}%",
+            value = p.ampCh2Gain,
+            range = 0f..1.4f,
+            accent = accent,
+            testTag = "slider_cld_inb",
+          ) { v -> onUpdateParams { it.copy(ampCh2Gain = v) } }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Bass",
+            valueText = "${p.ampBassDb.toInt()} dB",
+            value = p.ampBassDb,
+            range = -16f..16f,
+            accent = accent,
+            testTag = "slider_cld_bass",
+          ) { v -> onUpdateParams { it.copy(ampBassDb = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Treble",
+            valueText = "${p.ampTrebleDb.toInt()} dB",
+            value = p.ampTrebleDb,
+            range = -16f..16f,
+            accent = accent,
+            testTag = "slider_cld_treble",
+          ) { v -> onUpdateParams { it.copy(ampTrebleDb = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Power",
+            valueText = "${(p.ampMasterVol * 100).toInt()}%",
+            value = p.ampMasterVol,
+            range = 0f..1.4f,
+            accent = accent,
+            testTag = "slider_cld_master",
+          ) { v -> onUpdateParams { it.copy(ampMasterVol = v) } }
+        }
+      }
+    }
+
+    ModuleType.FUZZ_AMP -> {
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Fuzz Drive",
+            valueText = "${"%.1f".format(p.driveGain)}x",
+            value = p.driveGain,
+            range = 0.8f..10f,
+            accent = accent,
+            testTag = "slider_fuzz_drive",
+          ) { v -> onUpdateParams { it.copy(driveGain = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Bite",
+            valueText = "${(p.fuzzBite * 100).toInt()}%",
+            value = p.fuzzBite,
+            range = 0f..1f,
+            accent = accent,
+            testTag = "slider_fuzz_bite",
+          ) { v -> onUpdateParams { it.copy(fuzzBite = v) } }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Bass",
+            valueText = "${p.ampBassDb.toInt()} dB",
+            value = p.ampBassDb,
+            range = -14f..14f,
+            accent = accent,
+            testTag = "slider_fuzz_bass",
+          ) { v -> onUpdateParams { it.copy(ampBassDb = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Master",
+            valueText = "${(p.ampMasterVol * 100).toInt()}%",
+            value = p.ampMasterVol,
+            range = 0f..1.2f,
+            accent = accent,
+            testTag = "slider_fuzz_master",
+          ) { v -> onUpdateParams { it.copy(ampMasterVol = v) } }
+        }
+      }
+    }
+
+    ModuleType.BRIDGE_AMP -> {
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "BTL Gain",
+            valueText = "${"%.1f".format(p.preampGain)}x",
+            value = p.preampGain,
+            range = 0.5f..8f,
+            accent = accent,
+            testTag = "slider_btl_gain",
+          ) { v -> onUpdateParams { it.copy(preampGain = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Master",
+            valueText = "${(p.ampMasterVol * 100).toInt()}%",
+            value = p.ampMasterVol,
+            range = 0f..1.3f,
+            accent = accent,
+            testTag = "slider_btl_master",
+          ) { v -> onUpdateParams { it.copy(ampMasterVol = v) } }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Bass",
+            valueText = "${p.ampBassDb.toInt()} dB",
+            value = p.ampBassDb,
+            range = -16f..16f,
+            accent = accent,
+            testTag = "slider_btl_bass",
+          ) { v -> onUpdateParams { it.copy(ampBassDb = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Treble",
+            valueText = "${p.ampTrebleDb.toInt()} dB",
+            value = p.ampTrebleDb,
+            range = -16f..16f,
+            accent = accent,
+            testTag = "slider_btl_treble",
+          ) { v -> onUpdateParams { it.copy(ampTrebleDb = v) } }
+        }
+      }
+    }
+
+    ModuleType.CUSTOM_AMP -> {
+      val def = p.customAmpDef
+      Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text(
+          text =
+            if (def != null) "${def.internalModules.size} internal stages • ${def.inputCount}→${def.outputCount}"
+            else "SubCircuit IC",
+          style = MaterialTheme.typography.labelSmall,
+          color = InkSecondary,
+        )
+        FilterChip(
+          selected = false,
+          onClick = onOpenCustomAmpMaker,
+          leadingIcon = { Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(15.dp)) },
+          label = { Text("Amp Maker", style = MaterialTheme.typography.labelSmall) },
+        )
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          val st = p.ampPitchSemitones.roundToInt()
+          ParamSlider(
+            label = "Pitch",
+            valueText = if (st > 0) "+$st st" else "$st st",
+            value = p.ampPitchSemitones,
+            range = -12f..12f,
+            accent = accent,
+            testTag = "slider_sub_pitch",
+          ) { v -> onUpdateParams { it.copy(ampPitchSemitones = v.roundToInt().toFloat()) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Drive",
+            valueText = "${"%.1f".format(p.driveGain)}x",
+            value = p.driveGain,
+            range = 0.3f..4.5f,
+            accent = accent,
+            testTag = "slider_sub_drive",
+          ) { v -> onUpdateParams { it.copy(driveGain = v) } }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Bass",
+            valueText = "${p.ampBassDb.toInt()} dB",
+            value = p.ampBassDb,
+            range = -16f..16f,
+            accent = accent,
+            testTag = "slider_sub_bass",
+          ) { v -> onUpdateParams { it.copy(ampBassDb = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Treble",
+            valueText = "${p.ampTrebleDb.toInt()} dB",
+            value = p.ampTrebleDb,
+            range = -16f..16f,
+            accent = accent,
+            testTag = "slider_sub_treble",
+          ) { v -> onUpdateParams { it.copy(ampTrebleDb = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Out",
+            valueText = "${(p.ampMasterVol * 100).toInt()}%",
+            value = p.ampMasterVol,
+            range = 0f..1.4f,
+            accent = accent,
+            testTag = "slider_sub_master",
+          ) { v -> onUpdateParams { it.copy(ampMasterVol = v) } }
+        }
+      }
+    }
+
+    else -> Unit
+  }
+}
+
+@Composable
+private fun PitchAndSplitterInspectorSection(
+  type: ModuleType,
+  p: ModuleParams,
+  accent: Color,
+  onUpdateParams: ((ModuleParams) -> ModuleParams) -> Unit,
+) {
+  if (type == ModuleType.PITCH_SHIFTER) {
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      modifier = Modifier.horizontalScroll(rememberScrollState()),
+    ) {
+      listOf(-12f, -7f, -5f, 0f, 5f, 7f, 12f).forEach { st ->
+        FilterChip(
+          selected = p.pitchSemitones.roundToInt() == st.toInt(),
+          onClick = { onUpdateParams { it.copy(pitchSemitones = st) } },
+          label = {
+            val i = st.toInt()
+            Text(if (i > 0) "+$i" else "$i", style = MaterialTheme.typography.labelSmall)
+          },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = accent.copy(alpha = 0.20f),
+              selectedLabelColor = accent,
+            ),
+        )
+      }
+    }
+    val st = p.pitchSemitones.roundToInt()
+    ParamSlider(
+      label = "Pitch (Semitones)",
+      valueText = if (st > 0) "+$st st" else "$st st",
+      value = p.pitchSemitones,
+      range = -24f..24f,
+      accent = accent,
+      testTag = "slider_pitch_semi",
+    ) { v -> onUpdateParams { it.copy(pitchSemitones = v.roundToInt().toFloat()) } }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      Box(modifier = Modifier.weight(1f)) {
+        ParamSlider(
+          label = "Fine",
+          valueText = "${p.pitchCents.toInt()} ct",
+          value = p.pitchCents,
+          range = -100f..100f,
+          accent = accent,
+          testTag = "slider_pitch_cents",
+        ) { v -> onUpdateParams { it.copy(pitchCents = v) } }
+      }
+      Box(modifier = Modifier.weight(1f)) {
+        ParamSlider(
+          label = "Dry/Wet",
+          valueText = "${(p.pitchMix * 100).toInt()}%",
+          value = p.pitchMix,
+          range = 0f..1f,
+          accent = accent,
+          testTag = "slider_pitch_mix",
+        ) { v -> onUpdateParams { it.copy(pitchMix = v) } }
+      }
+    }
+  } else {
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      modifier = Modifier.horizontalScroll(rememberScrollState()),
+    ) {
+      SplitterMode.entries.forEach { sm ->
+        FilterChip(
+          selected = p.splitterMode == sm,
+          onClick = { onUpdateParams { it.copy(splitterMode = sm) } },
+          label = { Text(sm.label, style = MaterialTheme.typography.labelSmall) },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = accent.copy(alpha = 0.20f),
+              selectedLabelColor = accent,
+            ),
+        )
+      }
+    }
+    if (p.splitterMode == SplitterMode.DIVIDER) {
+      ParamSlider(
+        label = "Divider Ratio (Out1 / Out2)",
+        valueText = "${(p.splitDividerRatio * 100).toInt()}% / ${((1f - p.splitDividerRatio) * 100).toInt()}%",
+        value = p.splitDividerRatio,
+        range = 0.05f..0.95f,
+        accent = accent,
+        testTag = "slider_split_ratio",
+      ) { v -> onUpdateParams { it.copy(splitDividerRatio = v) } }
+    } else if (p.splitterMode == SplitterMode.CROSSOVER) {
+      LogParamSlider(
+        label = "Crossover Split Freq (Low / High)",
+        currentVal = p.splitCrossoverHz,
+        minVal = 60f,
+        maxVal = 6000f,
+        valueText = "${p.splitCrossoverHz.toInt()} Hz",
+        accent = accent,
+        testTag = "slider_split_xover",
+      ) { f -> onUpdateParams { it.copy(splitCrossoverHz = f) } }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      Box(modifier = Modifier.weight(1f)) {
+        ParamSlider(
+          label = "Out 1 Trim",
+          valueText = "${(p.splitGain1 * 100).toInt()}%",
+          value = p.splitGain1,
+          range = 0f..1.5f,
+          accent = accent,
+          testTag = "slider_split_g1",
+        ) { v -> onUpdateParams { it.copy(splitGain1 = v) } }
+      }
+      Box(modifier = Modifier.weight(1f)) {
+        ParamSlider(
+          label = "Out 2 Trim",
+          valueText = "${(p.splitGain2 * 100).toInt()}%",
+          value = p.splitGain2,
+          range = 0f..1.5f,
+          accent = accent,
+          testTag = "slider_split_g2",
+        ) { v -> onUpdateParams { it.copy(splitGain2 = v) } }
+      }
+    }
+  }
+}
+
+@Composable
+private fun AnalogAndPassiveInspectorSection(
+  type: ModuleType,
+  p: ModuleParams,
+  accent: Color,
+  onUpdateParams: ((ModuleParams) -> ModuleParams) -> Unit,
+) {
+  when (type) {
+    ModuleType.PREAMP -> {
+      ParamSlider(
+        label = "Preamp Gain",
+        valueText = "${"%.1f".format(p.preampGain)}x",
+        value = p.preampGain,
+        range = 0.5f..10f,
+        accent = accent,
+        testTag = "slider_preamp_gain",
+      ) { v -> onUpdateParams { it.copy(preampGain = v) } }
+      ParamSlider(
+        label = "Tube Warmth (2nd Harm)",
+        valueText = "${(p.preampWarmth * 100).toInt()}%",
+        value = p.preampWarmth,
+        range = 0f..1f,
+        accent = accent,
+        testTag = "slider_preamp_warmth",
+      ) { v -> onUpdateParams { it.copy(preampWarmth = v) } }
+    }
+
+    ModuleType.POTENTIOMETER -> {
+      ParamSlider(
+        label = "Wiper Position (Log Taper)",
+        valueText = "${(p.potPosition * 100).toInt()}%",
+        value = p.potPosition,
+        range = 0f..1f,
+        accent = accent,
+        testTag = "slider_pot_pos",
+      ) { v -> onUpdateParams { it.copy(potPosition = v) } }
+    }
+
+    ModuleType.DIODE_CLIPPER -> {
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+      ) {
+        DiodeType.entries.forEach { d ->
+          FilterChip(
+            selected = p.diodeType == d,
+            onClick = { onUpdateParams { it.copy(diodeType = d) } },
+            label = { Text(d.label, style = MaterialTheme.typography.labelSmall) },
+            colors =
+              FilterChipDefaults.filterChipColors(
+                selectedContainerColor = accent.copy(alpha = 0.2f),
+                selectedLabelColor = accent,
+              ),
+          )
+        }
+      }
+      ParamSlider(
+        label = "Clipper Drive",
+        valueText = "${"%.1f".format(p.driveGain)}x",
+        value = p.driveGain,
+        range = 0.5f..8f,
+        accent = accent,
+        testTag = "slider_diode_drive",
+      ) { v -> onUpdateParams { it.copy(driveGain = v) } }
+    }
+
+    ModuleType.TRANSFORMER -> {
+      ParamSlider(
+        label = "Turns Ratio (Step-Up)",
+        valueText = "1 : ${"%.1f".format(p.transformerRatio)}",
+        value = p.transformerRatio,
+        range = 0.5f..4.2f,
+        accent = accent,
+        testTag = "slider_xfmr_ratio",
+      ) { v -> onUpdateParams { it.copy(transformerRatio = v) } }
+      ParamSlider(
+        label = "Core Saturation",
+        valueText = "${(p.preampWarmth * 100).toInt()}%",
+        value = p.preampWarmth,
+        range = 0f..1f,
+        accent = accent,
+        testTag = "slider_xfmr_sat",
+      ) { v -> onUpdateParams { it.copy(preampWarmth = v) } }
+    }
+
+    ModuleType.SPEAKER_CAB -> {
+      ParamSlider(
+        label = "Cabinet Thump Freq",
+        valueText = "${p.cabResonanceHz.toInt()} Hz",
+        value = p.cabResonanceHz,
+        range = 60f..220f,
+        accent = accent,
+        testTag = "slider_cab_res",
+      ) { v -> onUpdateParams { it.copy(cabResonanceHz = v) } }
+      LogParamSlider(
+        label = "Cone Brightness (Rolloff)",
+        currentVal = p.cabBrightness,
+        minVal = 1800f,
+        maxVal = 9000f,
+        valueText = "${"%.1f".format(p.cabBrightness / 1000f)} kHz",
+        accent = accent,
+        testTag = "slider_cab_bright",
+      ) { v -> onUpdateParams { it.copy(cabBrightness = v) } }
+    }
+
+    ModuleType.RESISTOR -> {
+      LogParamSlider(
+        label = "Resistance",
+        currentVal = p.resistanceOhms,
+        minVal = 100f,
+        maxVal = 50000f,
+        valueText = formatOhms(p.resistanceOhms),
+        accent = accent,
+        testTag = "slider_resistor_ohms",
+      ) { r -> onUpdateParams { it.copy(resistanceOhms = r) } }
+    }
+
+    ModuleType.CAPACITOR_NP -> {
+      PassiveFilterModeSelector(
+        selected = p.capMode,
+        accent = accent,
+        onSelect = { m -> onUpdateParams { it.copy(capMode = m) } },
+      )
+      LogParamSlider(
+        label = "Capacitance (Non-Polarized)",
+        currentVal = p.capacitanceUf,
+        minVal = 0.005f,
+        maxVal = 47f,
+        valueText = formatCapacitance(p.capacitanceUf),
+        accent = accent,
+        testTag = "slider_cap_np_uf",
+      ) { c -> onUpdateParams { it.copy(capacitanceUf = c) } }
+      LogParamSlider(
+        label = "Series R",
+        currentVal = p.resistanceOhms,
+        minVal = 100f,
+        maxVal = 20000f,
+        valueText = formatOhms(p.resistanceOhms),
+        accent = accent,
+        testTag = "slider_cap_np_r",
+      ) { r -> onUpdateParams { it.copy(resistanceOhms = r) } }
+    }
+
+    ModuleType.CAPACITOR_POL -> {
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        PassiveFilterModeSelector(
+          selected = p.capMode,
+          accent = accent,
+          onSelect = { m -> onUpdateParams { it.copy(capMode = m) } },
+        )
+        FilterChip(
+          selected = p.capPolarityForward,
+          onClick = { onUpdateParams { it.copy(capPolarityForward = !it.capPolarityForward) } },
+          leadingIcon = {
+            Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+          },
+          label = {
+            Text(
+              if (p.capPolarityForward) "+ → -" else "- → +",
+              style = MaterialTheme.typography.labelMedium,
+            )
+          },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = SignalAmber.copy(alpha = 0.2f),
+              selectedLabelColor = SignalAmber,
+            ),
+          modifier = Modifier.testTag("toggle_cap_polarity"),
+        )
+      }
+      LogParamSlider(
+        label = "Electrolytic Capacitance",
+        currentVal = p.capacitanceUf,
+        minVal = 0.47f,
+        maxVal = 470f,
+        valueText = formatCapacitance(p.capacitanceUf),
+        accent = accent,
+        testTag = "slider_cap_pol_uf",
+      ) { c -> onUpdateParams { it.copy(capacitanceUf = c) } }
+      LogParamSlider(
+        label = "Series R",
+        currentVal = p.resistanceOhms,
+        minVal = 100f,
+        maxVal = 20000f,
+        valueText = formatOhms(p.resistanceOhms),
+        accent = accent,
+        testTag = "slider_cap_pol_r",
+      ) { r -> onUpdateParams { it.copy(resistanceOhms = r) } }
+    }
+
+    ModuleType.INDUCTOR -> {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+          selected = p.inductorSeriesLpf,
+          onClick = { onUpdateParams { it.copy(inductorSeriesLpf = true) } },
+          label = { Text("Series Choke (LPF)", style = MaterialTheme.typography.labelMedium) },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = accent.copy(alpha = 0.2f),
+              selectedLabelColor = accent,
+            ),
+        )
+        FilterChip(
+          selected = !p.inductorSeriesLpf,
+          onClick = { onUpdateParams { it.copy(inductorSeriesLpf = false) } },
+          label = { Text("Shunt Coil (HPF)", style = MaterialTheme.typography.labelMedium) },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = accent.copy(alpha = 0.2f),
+              selectedLabelColor = accent,
+            ),
+        )
+      }
+      LogParamSlider(
+        label = "Inductance",
+        currentVal = p.inductanceMh,
+        minVal = 1f,
+        maxVal = 500f,
+        valueText = "${p.inductanceMh.toInt()} mH",
+        accent = accent,
+        testTag = "slider_inductor_mh",
+      ) { l -> onUpdateParams { it.copy(inductanceMh = l) } }
+      LogParamSlider(
+        label = "Load / DCR",
+        currentVal = p.resistanceOhms,
+        minVal = 50f,
+        maxVal = 10000f,
+        valueText = formatOhms(p.resistanceOhms),
+        accent = accent,
+        testTag = "slider_inductor_r",
+      ) { r -> onUpdateParams { it.copy(resistanceOhms = r) } }
+    }
+
+    ModuleType.NPN_TRANSISTOR -> {
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Gain (β / hFE)",
+            valueText = "${p.transistorBeta.toInt()}",
+            value = p.transistorBeta,
+            range = 20f..300f,
+            accent = accent,
+            testTag = "slider_npn_beta",
+          ) { v -> onUpdateParams { it.copy(transistorBeta = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Base Bias (Vbe)",
+            valueText = "${"%.2f".format(p.baseBias)} V",
+            value = p.baseBias,
+            range = 0f..1.5f,
+            accent = SignalAmber,
+            testTag = "slider_npn_bias",
+          ) { v -> onUpdateParams { it.copy(baseBias = v) } }
+        }
+      }
+      ParamSlider(
+        label = "Saturation Drive",
+        valueText = "${"%.1f".format(p.driveGain)}x",
+        value = p.driveGain,
+        range = 0.4f..6.0f,
+        accent = accent,
+        testTag = "slider_npn_drive",
+      ) { v -> onUpdateParams { it.copy(driveGain = v) } }
+    }
+
+    else -> Unit
+  }
+}
+
+@Composable
+private fun SourceIoInspectorSection(
+  type: ModuleType,
+  p: ModuleParams,
+  accent: Color,
+  micPermissionGranted: Boolean,
+  decodingFile: Boolean,
+  onRequestMicPermission: () -> Unit,
+  onPickAudioFile: () -> Unit,
+  onRestartAudioFile: () -> Unit,
+  onUpdateParams: ((ModuleParams) -> ModuleParams) -> Unit,
+) {
+  when (type) {
+    ModuleType.AUDIO_IN -> {
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+      ) {
+        InputSourceMode.entries.forEach { mode ->
+          val selected = p.inputSource == mode
+          FilterChip(
+            selected = selected,
+            onClick = {
+              when (mode) {
+                InputSourceMode.MICROPHONE -> {
+                  onUpdateParams { it.copy(inputSource = mode) }
+                  if (!micPermissionGranted) onRequestMicPermission()
+                }
+                InputSourceMode.AUDIO_FILE -> {
+                  onUpdateParams { it.copy(inputSource = mode) }
+                  if (p.fileName.isBlank()) onPickAudioFile()
+                }
+                else -> onUpdateParams { it.copy(inputSource = mode) }
+              }
+            },
+            leadingIcon =
+              when (mode) {
+                InputSourceMode.MICROPHONE -> {
+                  { Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                }
+                InputSourceMode.AUDIO_FILE -> {
+                  { Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                }
+                else -> null
+              },
+            label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
+            colors =
+              FilterChipDefaults.filterChipColors(
+                selectedContainerColor = SignalEmerald.copy(alpha = 0.18f),
+                selectedLabelColor = SignalEmerald,
+                selectedLeadingIconColor = SignalEmerald,
+              ),
+            modifier = Modifier.testTag("input_mode_${mode.name.lowercase()}"),
+          )
+        }
+      }
+      if (p.inputSource == InputSourceMode.AUDIO_FILE) {
+        AudioFileControlRow(
+          fileName = p.fileName,
+          durationSec = p.fileDurationSec,
+          decoding = decodingFile,
+          fileLoop = p.fileLoop,
+          accent = accent,
+          onPickFile = onPickAudioFile,
+          onRestart = onRestartAudioFile,
+          onToggleLoop = { onUpdateParams { it.copy(fileLoop = !it.fileLoop) } },
+        )
+      }
+      ParamSlider(
+        label = "Input Gain",
+        valueText = "${(p.inputGain * 100).toInt()}%",
+        value = p.inputGain,
+        range = 0f..1.5f,
+        accent = accent,
+        testTag = "slider_input_gain",
+      ) { v -> onUpdateParams { it.copy(inputGain = v) } }
+    }
+
+    ModuleType.AUDIO_FILE -> {
+      AudioFileControlRow(
+        fileName = p.fileName,
+        durationSec = p.fileDurationSec,
+        decoding = decodingFile,
+        fileLoop = p.fileLoop,
+        accent = accent,
+        onPickFile = onPickAudioFile,
+        onRestart = onRestartAudioFile,
+        onToggleLoop = { onUpdateParams { it.copy(fileLoop = !it.fileLoop) } },
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "File Gain",
+            valueText = "${(p.inputGain * 100).toInt()}%",
+            value = p.inputGain,
+            range = 0f..1.5f,
+            accent = accent,
+            testTag = "slider_file_gain",
+          ) { v -> onUpdateParams { it.copy(inputGain = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Speed / Pitch",
+            valueText = "${"%.2f".format(p.fileSpeed)}x",
+            value = p.fileSpeed,
+            range = 0.5f..2.0f,
+            accent = accent,
+            testTag = "slider_file_speed",
+          ) { v -> onUpdateParams { it.copy(fileSpeed = v) } }
+        }
+      }
+    }
+
+    ModuleType.AUDIO_OUT -> {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Button(
+          onClick = { onUpdateParams { it.copy(muted = !it.muted) } },
+          colors =
+            ButtonDefaults.buttonColors(
+              containerColor = if (p.muted) SignalMagenta.copy(alpha = 0.16f) else LabInset,
+              contentColor = if (p.muted) SignalMagenta else InkPrimary,
+            ),
+          modifier = Modifier.height(48.dp).testTag("mute_output_button"),
+        ) {
+          Icon(
+            imageVector = if (p.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+            contentDescription = "Mute Toggle",
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(Modifier.width(6.dp))
+          Text(if (p.muted) "MUTED" else "LIVE", style = MaterialTheme.typography.labelMedium)
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Master Level",
+            valueText = "${(p.masterGain * 100).toInt()}%",
+            value = p.masterGain,
+            range = 0f..1.25f,
+            accent = accent,
+            testTag = "slider_master_gain",
+          ) { v -> onUpdateParams { it.copy(masterGain = v) } }
+        }
+      }
+    }
+
+    ModuleType.AC_GENERATOR -> {
+      WaveformSelector(p.waveform, accent) { w ->
+        onUpdateParams { it.copy(waveform = w) }
+      }
+      LogParamSlider(
+        label = "AC Frequency",
+        currentVal = p.frequencyHz,
+        minVal = 0.5f,
+        maxVal = 5000f,
+        valueText =
+          if (p.frequencyHz >= 1000f) "${"%.2f".format(p.frequencyHz / 1000f)} kHz"
+          else if (p.frequencyHz < 10f) "${"%.1f".format(p.frequencyHz)} Hz"
+          else "${p.frequencyHz.toInt()} Hz",
+        accent = accent,
+        testTag = "slider_ac_freq",
+      ) { f -> onUpdateParams { it.copy(frequencyHz = f) } }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Amplitude (Vpp)",
+            valueText = "${"%.2f".format(p.level)} V",
+            value = p.level,
+            range = 0f..1.4f,
+            accent = accent,
+            testTag = "slider_ac_level",
+          ) { v -> onUpdateParams { it.copy(level = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "DC Offset",
+            valueText = "${if (p.dcOffset >= 0) "+" else ""}${"%.2f".format(p.dcOffset)} V",
+            value = p.dcOffset,
+            range = -0.6f..0.6f,
+            accent = SignalAmber,
+            testTag = "slider_ac_offset",
+          ) { v -> onUpdateParams { it.copy(dcOffset = v) } }
+        }
+      }
+      if (p.waveform == WaveformType.SQUARE || p.waveform == WaveformType.PULSE) {
+        ParamSlider(
+          label = "Duty Cycle",
+          valueText = "${(p.dutyCycle * 100).toInt()}%",
+          value = p.dutyCycle,
+          range = 0.1f..0.9f,
+          accent = accent,
+          testTag = "slider_ac_duty",
+        ) { v -> onUpdateParams { it.copy(dutyCycle = v) } }
+      }
+    }
+
+    else -> Unit
+  }
+}
+
+@Composable
+private fun SynthAndEffectInspectorSection(
+  module: SynthModule,
+  p: ModuleParams,
+  accent: Color,
+  onUpdateParams: ((ModuleParams) -> ModuleParams) -> Unit,
+  onSetMixerChannels: (Int) -> Unit,
+  onTriggerEnvelope: () -> Unit,
+) {
+  when (module.type) {
+    ModuleType.OSCILLATOR -> {
+      WaveformSelector(p.waveform, accent) { w ->
+        onUpdateParams { it.copy(waveform = w) }
+      }
+      LogParamSlider(
+        label = "Pitch",
+        currentVal = p.frequencyHz,
+        minVal = 25f,
+        maxVal = 2000f,
+        valueText = if (p.frequencyHz >= 1000f) "${"%.2f".format(p.frequencyHz / 1000f)} kHz" else "${p.frequencyHz.toInt()} Hz",
+        accent = accent,
+        testTag = "slider_osc_freq",
+      ) { f -> onUpdateParams { it.copy(frequencyHz = f) } }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Level",
+            valueText = "${(p.level * 100).toInt()}%",
+            value = p.level,
+            range = 0f..1f,
+            accent = accent,
+            testTag = "slider_osc_level",
+          ) { v -> onUpdateParams { it.copy(level = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "FM Depth",
+            valueText = "${(p.cvDepth * 100).toInt()}%",
+            value = p.cvDepth,
+            range = 0f..1f,
+            accent = SignalAmber,
+            testTag = "slider_osc_fm",
+          ) { v -> onUpdateParams { it.copy(cvDepth = v) } }
+        }
+      }
+    }
+
+    ModuleType.LFO -> {
+      WaveformSelector(p.waveform, accent) { w ->
+        onUpdateParams { it.copy(waveform = w) }
+      }
+      ParamSlider(
+        label = "LFO Rate",
+        valueText = "${"%.2f".format(p.frequencyHz)} Hz",
+        value = p.frequencyHz,
+        range = 0.1f..20f,
+        accent = accent,
+        testTag = "slider_lfo_rate",
+      ) { v -> onUpdateParams { it.copy(frequencyHz = v) } }
+      ParamSlider(
+        label = "Mod Depth",
+        valueText = "${(p.level * 100).toInt()}%",
+        value = p.level,
+        range = 0f..1f,
+        accent = accent,
+        testTag = "slider_lfo_depth",
+      ) { v -> onUpdateParams { it.copy(level = v) } }
+    }
+
+    ModuleType.ENVELOPE -> {
+      Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (p.gateHeld) SignalAmber else LabInset,
+        border = BorderStroke(1.dp, SignalAmber),
+        modifier =
+          Modifier
+            .height(48.dp)
+            .fillMaxWidth()
+            .testTag("trigger_envelope_button")
+            .pointerInput(module.id) {
+              detectTapGestures(
+                onPress = {
+                  onUpdateParams { it.copy(gateHeld = true) }
+                  onTriggerEnvelope()
+                  tryAwaitRelease()
+                  onUpdateParams { it.copy(gateHeld = false) }
+                }
+              )
+            },
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center,
+          modifier = Modifier.padding(horizontal = 12.dp),
+        ) {
+          Icon(
+            Icons.Rounded.Bolt,
+            contentDescription = "Hold Gate",
+            tint = if (p.gateHeld) Color.White else SignalAmber,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(Modifier.width(6.dp))
+          Text(
+            text = if (p.gateHeld) "GATE HELD" else "HOLD / TRIG GATE",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (p.gateHeld) Color.White else SignalAmber,
+          )
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Attack",
+            valueText = "${(p.attackSec * 1000).toInt()} ms",
+            value = p.attackSec,
+            range = 0.005f..1.5f,
+            accent = accent,
+            testTag = "slider_env_attack",
+          ) { v -> onUpdateParams { it.copy(attackSec = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Decay",
+            valueText = "${(p.decaySec * 1000).toInt()} ms",
+            value = p.decaySec,
+            range = 0.01f..1.5f,
+            accent = accent,
+            testTag = "slider_env_decay",
+          ) { v -> onUpdateParams { it.copy(decaySec = v) } }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Sustain",
+            valueText = "${(p.sustainLevel * 100).toInt()}%",
+            value = p.sustainLevel,
+            range = 0f..1f,
+            accent = accent,
+            testTag = "slider_env_sustain",
+          ) { v -> onUpdateParams { it.copy(sustainLevel = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Release",
+            valueText = "${(p.releaseSec * 1000).toInt()} ms",
+            value = p.releaseSec,
+            range = 0.01f..2.0f,
+            accent = accent,
+            testTag = "slider_env_release",
+          ) { v -> onUpdateParams { it.copy(releaseSec = v) } }
+        }
+      }
+    }
+
+    ModuleType.FILTER -> {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterMode.entries.forEach { mode ->
+          val selected = p.filterMode == mode
+          FilterChip(
+            selected = selected,
+            onClick = { onUpdateParams { it.copy(filterMode = mode) } },
+            label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
+            colors =
+              FilterChipDefaults.filterChipColors(
+                selectedContainerColor = accent.copy(alpha = 0.18f),
+                selectedLabelColor = accent,
+              ),
+            modifier = Modifier.testTag("filter_mode_${mode.name.lowercase()}"),
+          )
+        }
+      }
+      LogParamSlider(
+        label = "Cutoff",
+        currentVal = p.cutoffHz,
+        minVal = 35f,
+        maxVal = 12000f,
+        valueText = if (p.cutoffHz >= 1000f) "${"%.2f".format(p.cutoffHz / 1000f)} kHz" else "${p.cutoffHz.toInt()} Hz",
+        accent = accent,
+        testTag = "slider_filter_cutoff",
+      ) { f -> onUpdateParams { it.copy(cutoffHz = f) } }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Resonance (Q)",
+            valueText = "%.1f".format(p.resonance),
+            value = p.resonance,
+            range = 0.5f..11.5f,
+            accent = accent,
+            testTag = "slider_filter_q",
+          ) { v -> onUpdateParams { it.copy(resonance = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "CV Sweep",
+            valueText = "${(p.cvDepth * 100).toInt()}%",
+            value = p.cvDepth,
+            range = 0f..1.2f,
+            accent = SignalAmber,
+            testTag = "slider_filter_cv",
+          ) { v -> onUpdateParams { it.copy(cvDepth = v) } }
+        }
+      }
+    }
+
+    ModuleType.BASS -> {
+      ParamSlider(
+        label = "Bass Boost / Cut",
+        valueText = "${if (p.eqGainDb >= 0) "+" else ""}${"%.1f".format(p.eqGainDb)} dB",
+        value = p.eqGainDb,
+        range = -18f..18f,
+        accent = accent,
+        testTag = "slider_bass_gain",
+      ) { v -> onUpdateParams { it.copy(eqGainDb = v) } }
+      ParamSlider(
+        label = "Low Shelf Freq",
+        valueText = "${p.eqFreqHz.toInt()} Hz",
+        value = p.eqFreqHz,
+        range = 40f..240f,
+        accent = accent,
+        testTag = "slider_bass_freq",
+      ) { v -> onUpdateParams { it.copy(eqFreqHz = v) } }
+    }
+
+    ModuleType.TREBLE -> {
+      ParamSlider(
+        label = "Treble Boost / Cut",
+        valueText = "${if (p.eqGainDb >= 0) "+" else ""}${"%.1f".format(p.eqGainDb)} dB",
+        value = p.eqGainDb,
+        range = -18f..18f,
+        accent = accent,
+        testTag = "slider_treble_gain",
+      ) { v -> onUpdateParams { it.copy(eqGainDb = v) } }
+      ParamSlider(
+        label = "High Shelf Freq",
+        valueText = "${p.eqFreqHz.toInt()} Hz",
+        value = p.eqFreqHz,
+        range = 1500f..10000f,
+        accent = accent,
+        testTag = "slider_treble_freq",
+      ) { v -> onUpdateParams { it.copy(eqFreqHz = v) } }
+    }
+
+    ModuleType.MIXER -> {
+      val chCount = p.mixerChannels.coerceIn(2, 6)
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .neuInset(cornerRadius = 10.dp, fillColor = LabInset)
+            .padding(horizontal = 10.dp, vertical = 2.dp),
+      ) {
+        Text(
+          text = "Channels: $chCount",
+          style = MaterialTheme.typography.labelLarge,
+          color = InkPrimary,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          IconButton(
+            onClick = { if (chCount > 2) onSetMixerChannels(chCount - 1) },
+            enabled = chCount > 2,
+            modifier = Modifier.size(48.dp).testTag("mixer_remove_channel"),
+          ) {
+            Icon(Icons.Rounded.Remove, contentDescription = "Remove Channel", tint = accent)
+          }
+          IconButton(
+            onClick = { if (chCount < 6) onSetMixerChannels(chCount + 1) },
+            enabled = chCount < 6,
+            modifier = Modifier.size(48.dp).testTag("mixer_add_channel"),
+          ) {
+            Icon(Icons.Rounded.Add, contentDescription = "Add Channel", tint = accent)
+          }
+        }
+      }
+      for (rowIdx in 0 until chCount step 2) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          for (col in 0..1) {
+            val idx = rowIdx + col
+            if (idx < chCount) {
+              val g = p.mixerGains.getOrElse(idx) { 0.75f }
               Box(modifier = Modifier.weight(1f)) {
                 ParamSlider(
-                  label = "File Gain",
-                  valueText = "${(p.inputGain * 100).toInt()}%",
-                  value = p.inputGain,
+                  label = "Ch ${idx + 1}",
+                  valueText = "${(g * 100).toInt()}%",
+                  value = g,
                   range = 0f..1.5f,
                   accent = accent,
-                  testTag = "slider_file_gain",
-                ) { v -> onUpdateParams { it.copy(inputGain = v) } }
+                  testTag = "slider_mix_${idx + 1}",
+                ) { v ->
+                  onUpdateParams { cur ->
+                    val list = cur.mixerGains.toMutableList()
+                    while (list.size < 6) list.add(0.75f)
+                    list[idx] = v
+                    cur.copy(mixerGains = list)
+                  }
+                }
               }
-              Box(modifier = Modifier.weight(1f)) {
-                ParamSlider(
-                  label = "Speed / Pitch",
-                  valueText = "${"%.2f".format(p.fileSpeed)}x",
-                  value = p.fileSpeed,
-                  range = 0.5f..2.0f,
-                  accent = accent,
-                  testTag = "slider_file_speed",
-                ) { v -> onUpdateParams { it.copy(fileSpeed = v) } }
-              }
-            }
-          }
-
-          ModuleType.AUDIO_OUT -> {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Button(
-                onClick = { onUpdateParams { it.copy(muted = !it.muted) } },
-                colors =
-                  ButtonDefaults.buttonColors(
-                    containerColor = if (p.muted) SignalMagenta.copy(alpha = 0.16f) else LabInset,
-                    contentColor = if (p.muted) SignalMagenta else InkPrimary,
-                  ),
-                modifier = Modifier.height(48.dp).testTag("mute_output_button"),
-              ) {
-                Icon(
-                  imageVector = if (p.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                  contentDescription = "Mute Toggle",
-                  modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(if (p.muted) "MUTED" else "LIVE", style = MaterialTheme.typography.labelMedium)
-              }
-              Box(modifier = Modifier.weight(1f)) {
-                ParamSlider(
-                  label = "Master Level",
-                  valueText = "${(p.masterGain * 100).toInt()}%",
-                  value = p.masterGain,
-                  range = 0f..1.25f,
-                  accent = accent,
-                  testTag = "slider_master_gain",
-                ) { v -> onUpdateParams { it.copy(masterGain = v) } }
-              }
-            }
-          }
-
-          ModuleType.AC_GENERATOR -> {
-            WaveformSelector(p.waveform, accent) { w ->
-              onUpdateParams { it.copy(waveform = w) }
-            }
-            LogParamSlider(
-              label = "AC Frequency",
-              currentVal = p.frequencyHz,
-              minVal = 0.5f,
-              maxVal = 5000f,
-              valueText =
-                if (p.frequencyHz >= 1000f) "${"%.2f".format(p.frequencyHz / 1000f)} kHz"
-                else if (p.frequencyHz < 10f) "${"%.1f".format(p.frequencyHz)} Hz"
-                else "${p.frequencyHz.toInt()} Hz",
-              accent = accent,
-              testTag = "slider_ac_freq",
-            ) { f -> onUpdateParams { it.copy(frequencyHz = f) } }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              Box(modifier = Modifier.weight(1f)) {
-                ParamSlider(
-                  label = "Amplitude (Vpp)",
-                  valueText = "${"%.2f".format(p.level)} V",
-                  value = p.level,
-                  range = 0f..1.4f,
-                  accent = accent,
-                  testTag = "slider_ac_level",
-                ) { v -> onUpdateParams { it.copy(level = v) } }
-              }
-              Box(modifier = Modifier.weight(1f)) {
-                ParamSlider(
-                  label = "DC Offset",
-                  valueText = "${if (p.dcOffset >= 0) "+" else ""}${"%.2f".format(p.dcOffset)} V",
-                  value = p.dcOffset,
-                  range = -0.6f..0.6f,
-                  accent = SignalAmber,
-                  testTag = "slider_ac_offset",
-                ) { v -> onUpdateParams { it.copy(dcOffset = v) } }
-              }
-            }
-            if (p.waveform == WaveformType.SQUARE || p.waveform == WaveformType.PULSE) {
-              ParamSlider(
-                label = "Duty Cycle",
-                valueText = "${(p.dutyCycle * 100).toInt()}%",
-                value = p.dutyCycle,
-                range = 0.1f..0.9f,
-                accent = accent,
-                testTag = "slider_ac_duty",
-              ) { v -> onUpdateParams { it.copy(dutyCycle = v) } }
-            }
-          }
-
-          ModuleType.RESISTOR -> {
-            LogParamSlider(
-              label = "Resistance",
-              currentVal = p.resistanceOhms,
-              minVal = 100f,
-              maxVal = 50000f,
-              valueText = formatOhms(p.resistanceOhms),
-              accent = accent,
-              testTag = "slider_resistor_ohms",
-            ) { r -> onUpdateParams { it.copy(resistanceOhms = r) } }
-          }
-
-          ModuleType.CAPACITOR_NP -> {
-            PassiveFilterModeSelector(
-              selected = p.capMode,
-              accent = accent,
-              onSelect = { m -> onUpdateParams { it.copy(capMode = m) } },
-            )
-            LogParamSlider(
-              label = "Capacitance (Non-Polarized)",
-              currentVal = p.capacitanceUf,
-              minVal = 0.005f,
-              maxVal = 47f,
-              valueText = formatCapacitance(p.capacitanceUf),
-              accent = accent,
-              testTag = "slider_cap_np_uf",
-            ) { c -> onUpdateParams { it.copy(capacitanceUf = c) } }
-            LogParamSlider(
-              label = "Series R",
-              currentVal = p.resistanceOhms,
-              minVal = 100f,
-              maxVal = 20000f,
-              valueText = formatOhms(p.resistanceOhms),
-              accent = accent,
-              testTag = "slider_cap_np_r",
-            ) { r -> onUpdateParams { it.copy(resistanceOhms = r) } }
-          }
-
-          ModuleType.CAPACITOR_POL -> {
-            Row(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              PassiveFilterModeSelector(
-                selected = p.capMode,
-                accent = accent,
-                onSelect = { m -> onUpdateParams { it.copy(capMode = m) } },
-              )
-              FilterChip(
-                selected = p.capPolarityForward,
-                onClick = { onUpdateParams { it.copy(capPolarityForward = !it.capPolarityForward) } },
-                leadingIcon = {
-                  Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
-                },
-                label = {
-                  Text(
-                    if (p.capPolarityForward) "+ → -" else "- → +",
-                    style = MaterialTheme.typography.labelMedium,
-                  )
-                },
-                colors =
-                  FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = SignalAmber.copy(alpha = 0.2f),
-                    selectedLabelColor = SignalAmber,
-                  ),
-                modifier = Modifier.testTag("toggle_cap_polarity"),
-              )
-            }
-            LogParamSlider(
-              label = "Electrolytic Capacitance",
-              currentVal = p.capacitanceUf,
-              minVal = 0.47f,
-              maxVal = 470f,
-              valueText = formatCapacitance(p.capacitanceUf),
-              accent = accent,
-              testTag = "slider_cap_pol_uf",
-            ) { c -> onUpdateParams { it.copy(capacitanceUf = c) } }
-            LogParamSlider(
-              label = "Series R",
-              currentVal = p.resistanceOhms,
-              minVal = 100f,
-              maxVal = 20000f,
-              valueText = formatOhms(p.resistanceOhms),
-              accent = accent,
-              testTag = "slider_cap_pol_r",
-            ) { r -> onUpdateParams { it.copy(resistanceOhms = r) } }
-          }
-
-          ModuleType.INDUCTOR -> {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              FilterChip(
-                selected = p.inductorSeriesLpf,
-                onClick = { onUpdateParams { it.copy(inductorSeriesLpf = true) } },
-                label = { Text("Series Choke (LPF)", style = MaterialTheme.typography.labelMedium) },
-                colors =
-                  FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = accent.copy(alpha = 0.2f),
-                    selectedLabelColor = accent,
-                  ),
-              )
-              FilterChip(
-                selected = !p.inductorSeriesLpf,
-                onClick = { onUpdateParams { it.copy(inductorSeriesLpf = false) } },
-                label = { Text("Shunt Coil (HPF)", style = MaterialTheme.typography.labelMedium) },
-                colors =
-                  FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = accent.copy(alpha = 0.2f),
-                    selectedLabelColor = accent,
-                  ),
-              )
-            }
-            LogParamSlider(
-              label = "Inductance",
-              currentVal = p.inductanceMh,
-              minVal = 1f,
-              maxVal = 500f,
-              valueText = "${p.inductanceMh.toInt()} mH",
-              accent = accent,
-              testTag = "slider_inductor_mh",
-            ) { l -> onUpdateParams { it.copy(inductanceMh = l) } }
-            LogParamSlider(
-              label = "Load / DCR",
-              currentVal = p.resistanceOhms,
-              minVal = 50f,
-              maxVal = 10000f,
-              valueText = formatOhms(p.resistanceOhms),
-              accent = accent,
-              testTag = "slider_inductor_r",
-            ) { r -> onUpdateParams { it.copy(resistanceOhms = r) } }
-          }
-
-          ModuleType.NPN_TRANSISTOR -> {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              Box(modifier = Modifier.weight(1f)) {
-                ParamSlider(
-                  label = "Gain (β / hFE)",
-                  valueText = "${p.transistorBeta.toInt()}",
-                  value = p.transistorBeta,
-                  range = 20f..300f,
-                  accent = accent,
-                  testTag = "slider_npn_beta",
-                ) { v -> onUpdateParams { it.copy(transistorBeta = v) } }
-              }
-              Box(modifier = Modifier.weight(1f)) {
-                ParamSlider(
-                  label = "Base Bias (Vbe)",
-                  valueText = "${"%.2f".format(p.baseBias)} V",
-                  value = p.baseBias,
-                  range = 0f..1.5f,
-                  accent = SignalAmber,
-                  testTag = "slider_npn_bias",
-                ) { v -> onUpdateParams { it.copy(baseBias = v) } }
-              }
-            }
-            ParamSlider(
-              label = "Saturation Drive",
-              valueText = "${"%.1f".format(p.driveGain)}x",
-              value = p.driveGain,
-              range = 0.4f..6.0f,
-              accent = accent,
-              testTag = "slider_npn_drive",
-            ) { v -> onUpdateParams { it.copy(driveGain = v) } }
-          }
-
-          ModuleType.OSCILLATOR -> {
-            WaveformSelector(p.waveform, accent) { w ->
-              onUpdateParams { it.copy(waveform = w) }
-            }
-            LogParamSlider(
-              label = "Pitch",
-              currentVal = p.frequencyHz,
-              minVal = 25f,
-              maxVal = 2000f,
-              valueText = if (p.frequencyHz >= 1000f) "${"%.2f".format(p.frequencyHz / 1000f)} kHz" else "${p.frequencyHz.toInt()} Hz",
-              accent = accent,
-              testTag = "slider_osc_freq",
-            ) { f -> onUpdateParams { it.copy(frequencyHz = f) } }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              Box(modifier = Modifier.weight(1f)) {
-                ParamSlider(
-                  label = "Level",
-                  valueText = "${(p.level * 100).toInt()}%",
-                  value = p.level,
-                  range = 0f..1f,
-                  accent = accent,
-                  testTag = "slider_osc_level",
-                ) { v -> onUpdateParams { it.copy(level = v) } }
-              }
-              Box(modifier = Modifier.weight(1f)) {
-                ParamSlider(
-                  label = "FM Depth",
-                  valueText = "${(p.cvDepth * 100).toInt()}%",
-                  value = p.cvDepth,
-                  range = 0f..1f,
-                  accent = SignalAmber,
-                  testTag = "slider_osc_fm",
-                ) { v -> onUpdateParams { it.copy(cvDepth = v) } }
-              }
-            }
-          }
-
-          ModuleType.LFO -> {
-            WaveformSelector(p.waveform, accent) { w ->
-              onUpdateParams { it.copy(waveform = w) }
-            }
-            ParamSlider(
-              label = "LFO Rate",
-              valueText = "${"%.2f".format(p.frequencyHz)} Hz",
-              value = p.frequencyHz,
-              range = 0.1f..20f,
-              accent = accent,
-              testTag = "slider_lfo_rate",
-            ) { v -> onUpdateParams { it.copy(frequencyHz = v) } }
-            ParamSlider(
-              label = "Mod Depth",
-              valueText = "${(p.level * 100).toInt()}%",
-              value = p.level,
-              range = 0f..1f,
-              accent = accent,
-              testTag = "slider_lfo_depth",
-            ) { v -> onUpdateParams { it.copy(level = v) } }
-          }
-
-          ModuleType.ENVELOPE -> {
-            Surface(
-              shape = RoundedCornerShape(10.dp),
-              color = if (p.gateHeld) SignalAmber else LabInset,
-              border = BorderStroke(1.dp, SignalAmber),
-              modifier =
-                Modifier
-                  .height(48.dp)
-                  .fillMaxWidth()
-                  .testTag("trigger_envelope_button")
-                  .pointerInput(module.id) {
-                    detectTapGestures(
-                      onPress = {
-                        onUpdateParams { it.copy(gateHeld = true) }
-                        onTriggerEnvelope()
-                        tryAwaitRelease()
-                        onUpdateParams { it.copy(gateHeld = false) }
-                      }
-                    )
-                  },
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 12.dp),
-              ) {
-                Icon(
-                  Icons.Rounded.Bolt,
-                  contentDescription = "Hold Gate",
-                  tint = if (p.gateHeld) Color.White else SignalAmber,
-                  modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                  text = if (p.gateHeld) "GATE HELD" else "HOLD / TRIG GATE",
-                  style = MaterialTheme.typography.labelLarge,
-                  color = if (p.gateHeld) Color.White else SignalAmber,
-                )
-              }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              Box(modifier = Modifier.weight(1f)) {
-                ParamSlider(
-                  label = "Attack",
-                  valueText = "${(p.attackSec * 1000).toInt()} ms",
-                  value = p.attackSec,
-                  range = 0.005f..1.5f,
-                  accent = accent,
-                  testTag = "slider_env_attack",
-                ) { v -> onUpdateParams { it.copy(attackSec = v) } }
-              }
-              Box(modifier = Modifier.weight(1f)) {
-                ParamSlider(
-                  label = "Decay",
-                  valueText = "${(p.decaySec * 1000).toInt()} ms",
-                  value = p.decaySec,
-                  range = 0.01f..1.5f,
-                  accent = accent,
-                  testTag = "slider_env_decay",
-                ) { v -> onUpdateParams { it.copy(decaySec = v) } }
-              }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              Box(modifier = Modifier.weight(1f)) {
-                ParamSlider(
-                  label = "Sustain",
-                  valueText = "${(p.sustainLevel * 100).toInt()}%",
-                  value = p.sustainLevel,
-                  range = 0f..1f,
-                  accent = accent,
-                  testTag = "slider_env_sustain",
-                ) { v -> onUpdateParams { it.copy(sustainLevel = v) } }
-              }
-              Box(modifier = Modifier.weight(1f)) {
-                ParamSlider(
-                  label = "Release",
-                  valueText = "${(p.releaseSec * 1000).toInt()} ms",
-                  value = p.releaseSec,
-                  range = 0.01f..2.0f,
-                  accent = accent,
-                  testTag = "slider_env_release",
-                ) { v -> onUpdateParams { it.copy(releaseSec = v) } }
-              }
-            }
-          }
-
-          ModuleType.FILTER -> {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              FilterMode.entries.forEach { mode ->
-                val selected = p.filterMode == mode
-                FilterChip(
-                  selected = selected,
-                  onClick = { onUpdateParams { it.copy(filterMode = mode) } },
-                  label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
-                  colors =
-                    FilterChipDefaults.filterChipColors(
-                      selectedContainerColor = accent.copy(alpha = 0.18f),
-                      selectedLabelColor = accent,
-                    ),
-                  modifier = Modifier.testTag("filter_mode_${mode.name.lowercase()}"),
-                )
-              }
-            }
-            LogParamSlider(
-              label = "Cutoff",
-              currentVal = p.cutoffHz,
-              minVal = 35f,
-              maxVal = 12000f,
-              valueText = if (p.cutoffHz >= 1000f) "${"%.2f".format(p.cutoffHz / 1000f)} kHz" else "${p.cutoffHz.toInt()} Hz",
-              accent = accent,
-              testTag = "slider_filter_cutoff",
-            ) { f -> onUpdateParams { it.copy(cutoffHz = f) } }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              Box(modifier = Modifier.weight(1f)) {
-                ParamSlider(
-                  label = "Resonance (Q)",
-                  valueText = "%.1f".format(p.resonance),
-                  value = p.resonance,
-                  range = 0.5f..11.5f,
-                  accent = accent,
-                  testTag = "slider_filter_q",
-                ) { v -> onUpdateParams { it.copy(resonance = v) } }
-              }
-              Box(modifier = Modifier.weight(1f)) {
-                ParamSlider(
-                  label = "CV Sweep",
-                  valueText = "${(p.cvDepth * 100).toInt()}%",
-                  value = p.cvDepth,
-                  range = 0f..1.2f,
-                  accent = SignalAmber,
-                  testTag = "slider_filter_cv",
-                ) { v -> onUpdateParams { it.copy(cvDepth = v) } }
-              }
-            }
-          }
-
-          ModuleType.BASS -> {
-            ParamSlider(
-              label = "Bass Boost / Cut",
-              valueText = "${if (p.eqGainDb >= 0) "+" else ""}${"%.1f".format(p.eqGainDb)} dB",
-              value = p.eqGainDb,
-              range = -18f..18f,
-              accent = accent,
-              testTag = "slider_bass_gain",
-            ) { v -> onUpdateParams { it.copy(eqGainDb = v) } }
-            ParamSlider(
-              label = "Low Shelf Freq",
-              valueText = "${p.eqFreqHz.toInt()} Hz",
-              value = p.eqFreqHz,
-              range = 40f..240f,
-              accent = accent,
-              testTag = "slider_bass_freq",
-            ) { v -> onUpdateParams { it.copy(eqFreqHz = v) } }
-          }
-
-          ModuleType.TREBLE -> {
-            ParamSlider(
-              label = "Treble Boost / Cut",
-              valueText = "${if (p.eqGainDb >= 0) "+" else ""}${"%.1f".format(p.eqGainDb)} dB",
-              value = p.eqGainDb,
-              range = -18f..18f,
-              accent = accent,
-              testTag = "slider_treble_gain",
-            ) { v -> onUpdateParams { it.copy(eqGainDb = v) } }
-            ParamSlider(
-              label = "High Shelf Freq",
-              valueText = "${p.eqFreqHz.toInt()} Hz",
-              value = p.eqFreqHz,
-              range = 1500f..10000f,
-              accent = accent,
-              testTag = "slider_treble_freq",
-            ) { v -> onUpdateParams { it.copy(eqFreqHz = v) } }
-          }
-
-          ModuleType.MIXER -> {
-            ParamSlider(
-              label = "Channel A Gain",
-              valueText = "${(p.gainA * 100).toInt()}%",
-              value = p.gainA,
-              range = 0f..1.5f,
-              accent = accent,
-              testTag = "slider_mix_a",
-            ) { v -> onUpdateParams { it.copy(gainA = v) } }
-            ParamSlider(
-              label = "Channel B Gain",
-              valueText = "${(p.gainB * 100).toInt()}%",
-              value = p.gainB,
-              range = 0f..1.5f,
-              accent = accent,
-              testTag = "slider_mix_b",
-            ) { v -> onUpdateParams { it.copy(gainB = v) } }
-          }
-
-          ModuleType.DELAY -> {
-            ParamSlider(
-              label = "Delay Time",
-              valueText = "${p.delayMs.toInt()} ms",
-              value = p.delayMs,
-              range = 20f..800f,
-              accent = accent,
-              testTag = "slider_delay_ms",
-            ) { v -> onUpdateParams { it.copy(delayMs = v) } }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              Box(modifier = Modifier.weight(1f)) {
-                ParamSlider(
-                  label = "Feedback",
-                  valueText = "${(p.delayFeedback * 100).toInt()}%",
-                  value = p.delayFeedback,
-                  range = 0f..0.85f,
-                  accent = accent,
-                  testTag = "slider_delay_fb",
-                ) { v -> onUpdateParams { it.copy(delayFeedback = v) } }
-              }
-              Box(modifier = Modifier.weight(1f)) {
-                ParamSlider(
-                  label = "Mix",
-                  valueText = "${(p.delayMix * 100).toInt()}%",
-                  value = p.delayMix,
-                  range = 0f..1f,
-                  accent = accent,
-                  testTag = "slider_delay_mix",
-                ) { v -> onUpdateParams { it.copy(delayMix = v) } }
-              }
+            } else {
+              Spacer(Modifier.weight(1f))
             }
           }
         }
       }
+      ParamSlider(
+        label = "Mix Master",
+        valueText = "${(p.ampMasterVol * 100).toInt()}%",
+        value = p.ampMasterVol,
+        range = 0f..1.4f,
+        accent = accent,
+        testTag = "slider_mix_master",
+      ) { v -> onUpdateParams { it.copy(ampMasterVol = v) } }
     }
+
+    ModuleType.DELAY -> {
+      ParamSlider(
+        label = "Delay Time",
+        valueText = "${p.delayMs.toInt()} ms",
+        value = p.delayMs,
+        range = 20f..800f,
+        accent = accent,
+        testTag = "slider_delay_ms",
+      ) { v -> onUpdateParams { it.copy(delayMs = v) } }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Feedback",
+            valueText = "${(p.delayFeedback * 100).toInt()}%",
+            value = p.delayFeedback,
+            range = 0f..0.85f,
+            accent = accent,
+            testTag = "slider_delay_fb",
+          ) { v -> onUpdateParams { it.copy(delayFeedback = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Mix",
+            valueText = "${(p.delayMix * 100).toInt()}%",
+            value = p.delayMix,
+            range = 0f..1f,
+            accent = accent,
+            testTag = "slider_delay_mix",
+          ) { v -> onUpdateParams { it.copy(delayMix = v) } }
+        }
+      }
+    }
+
+    else -> Unit
   }
 }
 
@@ -849,23 +1686,20 @@ private fun AudioFileControlRow(
         .neuInset(cornerRadius = 10.dp, fillColor = LabInset)
         .padding(horizontal = 8.dp, vertical = 6.dp),
   ) {
-    Button(
+    IconButton(
       onClick = onPickFile,
       enabled = !decoding,
-      colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
-      shape = RoundedCornerShape(8.dp),
-      modifier = Modifier.height(40.dp).testTag("pick_audio_file_button"),
+      modifier =
+        Modifier
+          .size(48.dp)
+          .neuRaised(cornerRadius = 10.dp, elevation = 3.dp, surfaceColor = accent)
+          .testTag("pick_audio_file_button"),
     ) {
-      Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(16.dp))
-      Spacer(Modifier.width(4.dp))
-      Text(
-        text = if (decoding) "Loading..." else if (fileName.isBlank()) "Load MP3/WAV" else "Change",
-        style = MaterialTheme.typography.labelMedium,
-      )
+      Icon(Icons.Rounded.AudioFile, contentDescription = if (decoding) "Loading" else "Pick MP3/WAV", tint = Color.White)
     }
     Column(modifier = Modifier.weight(1f)) {
       Text(
-        text = fileName.ifBlank { "No file loaded" },
+        text = if (decoding) "Decoding..." else fileName.ifBlank { "Tap icon to pick MP3/WAV" },
         style = MaterialTheme.typography.labelMedium,
         color = InkPrimary,
         maxLines = 1,
@@ -873,20 +1707,31 @@ private fun AudioFileControlRow(
       )
       if (durationSec > 0f) {
         Text(
-          text = "${"%.1f".format(durationSec)}s • ${if (fileLoop) "Loop ON" else "1-Shot"}",
+          text = "${"%.1f".format(durationSec)}s • ${if (fileLoop) "Loop" else "1-Shot"}",
           style = MaterialTheme.typography.labelSmall,
           color = InkSecondary,
         )
       }
     }
-    IconButton(onClick = onRestart, modifier = Modifier.size(40.dp)) {
+    IconButton(onClick = onRestart, modifier = Modifier.size(48.dp)) {
       Icon(Icons.Rounded.Replay, contentDescription = "Restart Audio File", tint = InkPrimary)
     }
-    FilterChip(
-      selected = fileLoop,
+    IconButton(
       onClick = onToggleLoop,
-      label = { Text("Loop", style = MaterialTheme.typography.labelSmall) },
-    )
+      modifier =
+        Modifier
+          .size(48.dp)
+          .neuInset(
+            cornerRadius = 10.dp,
+            fillColor = if (fileLoop) accent.copy(alpha = 0.22f) else LabInset,
+          ),
+    ) {
+      Icon(
+        Icons.Rounded.Repeat,
+        contentDescription = "Loop Toggle",
+        tint = if (fileLoop) accent else InkSecondary,
+      )
+    }
   }
 }
 

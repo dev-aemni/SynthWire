@@ -4,12 +4,16 @@ import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -29,11 +33,17 @@ data class CircuitUiState(
   val selectedModuleId: String? = null,
   val selectedWireId: String? = null,
   val pendingPort: PortRef? = null,
-  val activePresetName: String = "BJT & RC Tone Lab",
-  val panX: Float = 0f,
-  val panY: Float = 0f,
-  val zoom: Float = 0.78f,
-  val audioPlaying: Boolean = true,
+  val activePresetName: String = "Amplifier Machine Rig",
+  val currentSaveFileName: String? = null,
+  val currentSaveDisplayName: String? = null,
+  val hasUnsavedChanges: Boolean = false,
+  val savedCircuits: List<SavedCircuitSummary> = emptyList(),
+  val customAmps: List<CustomAmpDefinition> = emptyList(),
+  val pendingOverwriteName: String? = null,
+  val panX: Float = 20f,
+  val panY: Float = 54f,
+  val zoom: Float = 0.74f,
+  val audioPlaying: Boolean = false,
   val showScope: Boolean = true,
   val showKeyboard: Boolean = false,
   val micPermissionGranted: Boolean = false,
@@ -41,7 +51,21 @@ data class CircuitUiState(
   val statusHint: String? = null,
 )
 
-class CircuitViewModel : ViewModel() {
+@OptIn(FlowPreview::class)
+class CircuitViewModel(
+  private val storage: CircuitStorage? = null,
+) : ViewModel() {
+
+  companion object {
+    fun factory(context: Context): ViewModelProvider.Factory =
+      object : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+          return CircuitViewModel(CircuitStorage.fromContext(context)) as T
+        }
+      }
+  }
+
   private val engine = AudioCircuitEngine()
 
   private val _uiState = MutableStateFlow(CircuitUiState())
@@ -50,21 +74,229 @@ class CircuitViewModel : ViewModel() {
   val telemetry: StateFlow<AudioTelemetry> = engine.telemetry
 
   init {
-    val initial = PresetPatches.defaultPatch()
-    _uiState.value =
-      CircuitUiState(
-        modules = initial.modules,
-        wires = initial.wires,
-        selectedModuleId = initial.modules.firstOrNull { it.type == ModuleType.NPN_TRANSISTOR }?.id
-          ?: initial.modules.firstOrNull()?.id,
-        activePresetName = initial.name,
+    val savedLibrary = storage?.loadCustomAmpsLibrary().orEmpty()
+    val savedFiles = storage?.listSavedCircuits().orEmpty()
+    val autosave = storage?.loadAutosave()
+
+    if (autosave != null && autosave.modules.isNotEmpty()) {
+      _uiState.value =
+        CircuitUiState(
+          modules = autosave.modules,
+          wires = autosave.wires,
+          selectedModuleId = autosave.selectedModuleId,
+          selectedWireId = autosave.selectedWireId,
+          activePresetName = autosave.activeCircuitName,
+          currentSaveFileName = autosave.currentSaveFileName,
+          currentSaveDisplayName =
+            autosave.currentSaveFileName?.let { fn ->
+              savedFiles.firstOrNull { it.fileName == fn }?.displayName
+                ?: autosave.activeCircuitName
+            },
+          savedCircuits = savedFiles,
+          customAmps = (savedLibrary + autosave.customAmps).distinctBy { it.id },
+          panX = autosave.panX,
+          panY = autosave.panY,
+          zoom = autosave.zoom,
+          audioPlaying = false, // Never auto-play sound on open
+          showScope = autosave.showScope,
+          showKeyboard = autosave.showKeyboard,
+        )
+      engine.updateCircuit(autosave.modules, autosave.wires)
+    } else {
+      val initial = PresetPatches.defaultPatch()
+      _uiState.value =
+        CircuitUiState(
+          modules = initial.modules,
+          wires = initial.wires,
+          selectedModuleId = initial.modules.firstOrNull { it.type == ModuleType.AMPLIFIER_MACHINE }?.id
+            ?: initial.modules.firstOrNull()?.id,
+          activePresetName = initial.name,
+          savedCircuits = savedFiles,
+          customAmps = savedLibrary,
+          panX = 20f,
+          panY = 54f,
+          zoom = 0.74f,
+          audioPlaying = false, // Wait for Play button tap so no unexpected sound plays on startup
+        )
+      engine.updateCircuit(initial.modules, initial.wires)
+    }
+
+    if (storage != null) {
+      viewModelScope.launch(Dispatchers.IO) {
+        _uiState
+          .drop(1)
+          .debounce(220L)
+          .collect { state ->
+            persistAutosave(state)
+          }
+      }
+    }
+  }
+
+  private fun persistAutosave(state: CircuitUiState) {
+    storage?.saveAutosave(
+      WorkspaceAutosaveDocument(
+        currentSaveFileName = state.currentSaveFileName,
+        activeCircuitName = state.activePresetName,
+        selectedModuleId = state.selectedModuleId,
+        selectedWireId = state.selectedWireId,
+        showScope = state.showScope,
+        showKeyboard = state.showKeyboard,
+        panX = state.panX,
+        panY = state.panY,
+        zoom = state.zoom,
+        modules = state.modules,
+        wires = state.wires,
+        customAmps = state.customAmps,
+      )
+    )
+  }
+
+  fun refreshSavedCircuits() {
+    val list = storage?.listSavedCircuits().orEmpty()
+    _uiState.update { it.copy(savedCircuits = list) }
+  }
+
+  fun newBlankCircuit() {
+    val modules =
+      listOf(
+        SynthModule("in_main", ModuleType.AUDIO_IN, x = 60f, y = 180f),
+        SynthModule("out_main", ModuleType.AUDIO_OUT, x = 520f, y = 180f),
+      )
+    val wires = emptyList<WireConnection>()
+    engine.updateCircuit(modules, wires)
+    _uiState.update {
+      it.copy(
+        modules = modules,
+        wires = wires,
+        selectedModuleId = null,
+        selectedWireId = null,
+        pendingPort = null,
+        activePresetName = "Blank Circuit",
+        currentSaveFileName = null,
+        currentSaveDisplayName = null,
+        hasUnsavedChanges = false,
         panX = 20f,
         panY = 54f,
-        zoom = 0.74f,
-        audioPlaying = true,
+        zoom = 0.78f,
+        statusHint = "New blank circuit ready",
       )
-    engine.updateCircuit(initial.modules, initial.wires)
-    engine.start()
+    }
+    persistAutosave(_uiState.value)
+  }
+
+  fun requestSaveCircuit(rawName: String, forceOverwrite: Boolean = false): Boolean {
+    val store = storage ?: return false
+    val cleanName = store.sanitizeName(rawName)
+    if (!forceOverwrite && store.existsByName(cleanName)) {
+      _uiState.update { it.copy(pendingOverwriteName = cleanName) }
+      return false
+    }
+    val state = _uiState.value
+    val doc =
+      SavedCircuitDocument(
+        name = cleanName,
+        panX = state.panX,
+        panY = state.panY,
+        zoom = state.zoom,
+        modules = state.modules,
+        wires = state.wires,
+        customAmps = state.customAmps,
+      )
+    val savedFile = store.saveCircuit(doc)
+    val updatedList = store.listSavedCircuits()
+    _uiState.update {
+      it.copy(
+        activePresetName = cleanName,
+        currentSaveFileName = savedFile.name,
+        currentSaveDisplayName = cleanName,
+        hasUnsavedChanges = false,
+        savedCircuits = updatedList,
+        pendingOverwriteName = null,
+        statusHint = "Saved ${savedFile.name}",
+      )
+    }
+    persistAutosave(_uiState.value)
+    return true
+  }
+
+  fun confirmOverwriteSave() {
+    val target = _uiState.value.pendingOverwriteName ?: return
+    requestSaveCircuit(target, forceOverwrite = true)
+  }
+
+  fun dismissOverwritePrompt() {
+    _uiState.update { it.copy(pendingOverwriteName = null) }
+  }
+
+  fun openSavedCircuit(fileName: String) {
+    val store = storage ?: return
+    val doc = store.loadCircuitByFileName(fileName)
+    if (doc == null) {
+      _uiState.update { it.copy(statusHint = "Could not open $fileName") }
+      return
+    }
+    loadSavedDocument(doc, fileName)
+  }
+
+  fun importWvcFromUri(context: Context, uri: Uri) {
+    val store = storage ?: return
+    val doc = CircuitFileIo.importWvcFromUri(context, store, uri)
+    if (doc == null) {
+      _uiState.update { it.copy(statusHint = "Invalid .wvc circuit file") }
+      return
+    }
+    val file = store.saveCircuit(doc)
+    loadSavedDocument(doc, file.name)
+    _uiState.update { it.copy(statusHint = "Imported & opened ${file.name}") }
+  }
+
+  private fun loadSavedDocument(doc: SavedCircuitDocument, fileName: String) {
+    engine.updateCircuit(doc.modules, doc.wires)
+    val mergedAmps = (_uiState.value.customAmps + doc.customAmps).distinctBy { it.id }
+    storage?.saveCustomAmpsLibrary(mergedAmps)
+    _uiState.update {
+      it.copy(
+        modules = doc.modules,
+        wires = doc.wires,
+        selectedModuleId =
+          doc.modules.firstOrNull { m -> m.type == ModuleType.AMPLIFIER_MACHINE || m.type == ModuleType.CUSTOM_AMP }?.id
+            ?: doc.modules.firstOrNull()?.id,
+        selectedWireId = null,
+        pendingPort = null,
+        activePresetName = doc.name,
+        currentSaveFileName = fileName,
+        currentSaveDisplayName = doc.name,
+        hasUnsavedChanges = false,
+        savedCircuits = storage?.listSavedCircuits().orEmpty(),
+        customAmps = mergedAmps,
+        panX = doc.panX,
+        panY = doc.panY,
+        zoom = doc.zoom,
+        statusHint = "Opened ${doc.name}",
+      )
+    }
+    persistAutosave(_uiState.value)
+  }
+
+  fun deleteSavedCircuit(fileName: String) {
+    val store = storage ?: return
+    store.deleteCircuit(fileName)
+    val list = store.listSavedCircuits()
+    _uiState.update { state ->
+      val wasCurrent = state.currentSaveFileName == fileName
+      state.copy(
+        savedCircuits = list,
+        currentSaveFileName = if (wasCurrent) null else state.currentSaveFileName,
+        currentSaveDisplayName = if (wasCurrent) null else state.currentSaveDisplayName,
+        statusHint = "Deleted $fileName",
+      )
+    }
+    persistAutosave(_uiState.value)
+  }
+
+  fun setStatusHint(message: String) {
+    _uiState.update { it.copy(statusHint = message) }
   }
 
   fun onMicPermissionResult(granted: Boolean) {
@@ -88,13 +320,13 @@ class CircuitViewModel : ViewModel() {
         modules = updatedModules,
         statusHint =
           if (granted) "Live microphone input active"
-          else "Microphone permission denied — switched to Pluck test source",
+          else "Mic unavailable — using Pluck source",
       )
     }
   }
 
   fun loadAudioFileForModule(context: Context, moduleId: String, uri: Uri) {
-    _uiState.update { it.copy(decodingFile = true, statusHint = "Decoding MP3/WAV audio...") }
+    _uiState.update { it.copy(decodingFile = true, statusHint = "Decoding audio...") }
     viewModelScope.launch {
       try {
         val decoded = withContext(Dispatchers.IO) { AudioFileDecoder.decodeUri(context, uri) }
@@ -122,6 +354,7 @@ class CircuitViewModel : ViewModel() {
           state.copy(
             modules = updated,
             decodingFile = false,
+            hasUnsavedChanges = true,
             statusHint = "Loaded ${decoded.displayName} (${"%.1f".format(decoded.durationSec)}s)",
           )
         }
@@ -129,7 +362,7 @@ class CircuitViewModel : ViewModel() {
         _uiState.update {
           it.copy(
             decodingFile = false,
-            statusHint = "Could not decode audio file: ${e.message ?: "unsupported format"}",
+            statusHint = "Decode failed: ${e.message ?: "unsupported format"}",
           )
         }
       }
@@ -158,9 +391,9 @@ class CircuitViewModel : ViewModel() {
         audioPlaying = next,
         statusHint =
           when {
-            !next -> "Audio Output paused"
-            !outConnected -> "Playing — patch a wire to Audio Output IN pin to hear sound"
-            else -> "Playing signal from Audio Output IN pin"
+            !next -> "Audio paused"
+            !outConnected -> "Patch a wire to Audio Out to hear sound"
+            else -> "Playing Audio Output"
           },
       )
     }
@@ -193,6 +426,7 @@ class CircuitViewModel : ViewModel() {
   fun moveModule(moduleId: String, deltaWorldX: Float, deltaWorldY: Float) {
     _uiState.update { state ->
       state.copy(
+        hasUnsavedChanges = true,
         modules =
           state.modules.map { m ->
             if (m.id == moduleId) {
@@ -235,7 +469,7 @@ class CircuitViewModel : ViewModel() {
       _uiState.update {
         it.copy(
           selectedModuleId = existing.id,
-          statusHint = "Only one main ${type.title} is on the bench — selected it",
+          statusHint = "Selected ${type.title}",
         )
       }
       return
@@ -246,7 +480,7 @@ class CircuitViewModel : ViewModel() {
     val worldCenterY = ((-state.panY + 180f) / state.zoom) + (count % 4) * 24f
     val newModule =
       SynthModule(
-        id = "${type.shortTag.lowercase()}_${UUID.randomUUID().toString().take(6)}",
+        id = "${type.shortTag.lowercase().replace("-", "")}_${UUID.randomUUID().toString().take(6)}",
         type = type,
         x = worldCenterX,
         y = worldCenterY,
@@ -258,7 +492,164 @@ class CircuitViewModel : ViewModel() {
         modules = updatedModules,
         selectedModuleId = newModule.id,
         selectedWireId = null,
+        hasUnsavedChanges = true,
         statusHint = "Added ${type.title}",
+      )
+    }
+  }
+
+  fun addCustomAmpInstance(def: CustomAmpDefinition) {
+    val state = _uiState.value
+    val count = state.modules.size
+    val worldCenterX = ((-state.panX + 180f) / state.zoom) + (count % 3) * 28f
+    val worldCenterY = ((-state.panY + 180f) / state.zoom) + (count % 4) * 24f
+    val newModule =
+      SynthModule(
+        id = "sub_${UUID.randomUUID().toString().take(6)}",
+        type = ModuleType.CUSTOM_AMP,
+        x = worldCenterX,
+        y = worldCenterY,
+        params =
+          defaultParamsFor(ModuleType.CUSTOM_AMP).copy(
+            customAmpDefId = def.id,
+            customAmpName = def.name,
+            customAmpDef = def,
+          ),
+      )
+    val updatedModules = state.modules + newModule
+    engine.updateCircuit(updatedModules, state.wires)
+    _uiState.update {
+      it.copy(
+        modules = updatedModules,
+        selectedModuleId = newModule.id,
+        selectedWireId = null,
+        hasUnsavedChanges = true,
+        statusHint = "Added Custom Amp: ${def.name}",
+      )
+    }
+  }
+
+  fun saveAndDropCustomAmp(def: CustomAmpDefinition, dropOnBench: Boolean = true) {
+    _uiState.update { state ->
+      val updatedLib = (state.customAmps.filterNot { it.id == def.id } + def)
+      storage?.saveCustomAmpsLibrary(updatedLib)
+      state.copy(customAmps = updatedLib)
+    }
+    if (dropOnBench) {
+      addCustomAmpInstance(def)
+    } else {
+      _uiState.update { it.copy(statusHint = "Saved Custom Amp: ${def.name}") }
+    }
+  }
+
+  fun deleteCustomAmpDefinition(defId: String) {
+    _uiState.update { state ->
+      val updatedLib = state.customAmps.filterNot { it.id == defId }
+      storage?.saveCustomAmpsLibrary(updatedLib)
+      state.copy(customAmps = updatedLib, statusHint = "Removed Custom Amp preset")
+    }
+  }
+
+  /**
+   * CircuitJS-style SubCircuit packaging: converts all non-singleton modules on the current bench
+   * into an isolated, reusable Custom Amp IC block.
+   */
+  fun buildCustomAmpFromCurrentBench(name: String, accentArgb: Long): CustomAmpDefinition? {
+    val state = _uiState.value
+    val nonIoModules = state.modules.filterNot { it.type.isSingleton }
+    if (nonIoModules.isEmpty()) {
+      _uiState.update { it.copy(statusHint = "Add at least 1 module on bench first") }
+      return null
+    }
+    val nonIoIds = nonIoModules.map { it.id }.toSet()
+    val internalWires =
+      state.wires.filter { it.fromModuleId in nonIoIds && it.toModuleId in nonIoIds }
+
+    // Inputs wired from AUDIO_IN become external SubCircuit inputs; fallback to first open audio input
+    val wiresFromAudioIn =
+      state.wires.filter { w ->
+        val src = state.modules.find { it.id == w.fromModuleId }
+        src?.type == ModuleType.AUDIO_IN && w.toModuleId in nonIoIds
+      }
+    val inputTargets =
+      if (wiresFromAudioIn.isNotEmpty()) {
+        wiresFromAudioIn.take(4).map { SubPortTarget(it.toModuleId, it.toPortId) }
+      } else {
+        val firstIn =
+          nonIoModules.firstNotNullOfOrNull { m ->
+            m.ports.firstOrNull { it.direction == PortDirection.INPUT && it.kind == PortSignalKind.AUDIO }
+              ?.let { SubPortTarget(m.id, it.id) }
+          }
+        listOfNotNull(firstIn)
+      }
+
+    // Wires going into AUDIO_OUT become external SubCircuit outputs; fallback to last module's first output
+    val wiresToAudioOut =
+      state.wires.filter { w ->
+        val dst = state.modules.find { it.id == w.toModuleId }
+        dst?.type == ModuleType.AUDIO_OUT && w.fromModuleId in nonIoIds
+      }
+    val outputSources =
+      if (wiresToAudioOut.isNotEmpty()) {
+        wiresToAudioOut.take(3).map { SubPortTarget(it.fromModuleId, it.fromPortId) }
+      } else {
+        val lastOut =
+          nonIoModules.lastOrNull()?.let { m ->
+            m.ports.firstOrNull { it.direction == PortDirection.OUTPUT }
+              ?.let { SubPortTarget(m.id, it.id) }
+          }
+        listOfNotNull(lastOut)
+      }
+
+    val inCount = inputTargets.size.coerceIn(1, 4)
+    val outCount = outputSources.size.coerceIn(1, 3)
+
+    val inputRoutes =
+      inputTargets.mapIndexed { idx, target -> "in_${idx + 1}" to listOf(target) }.toMap()
+    val outputRoutes =
+      outputSources.mapIndexed { idx, source -> "out_${idx + 1}" to source }.toMap()
+
+    return CustomAmpDefinition(
+      id = "camp_${UUID.randomUUID().toString().take(8)}",
+      name = name.trim().ifBlank { "Custom Amp" },
+      shortTag = "SUB",
+      accentArgb = accentArgb,
+      inputCount = inCount,
+      outputCount = outCount,
+      inputLabels = (1..inCount).map { "IN $it" },
+      outputLabels = (1..outCount).map { if (it == 1) "OUT" else "OUT $it" },
+      internalModules = nonIoModules,
+      internalWires = internalWires,
+      inputRoutes = inputRoutes,
+      outputRoutes = outputRoutes,
+    )
+  }
+
+  fun setMixerChannels(moduleId: String, channelCount: Int) {
+    val clamped = channelCount.coerceIn(2, 6)
+    val state = _uiState.value
+    val allowedPorts = (1..clamped).map { "in_$it" }.toSet() + setOf("in_a", "in_b")
+    val prunedWires =
+      state.wires.filterNot { w ->
+        w.toModuleId == moduleId && w.toPortId !in allowedPorts
+      }
+    val updatedModules =
+      state.modules.map { m ->
+        if (m.id == moduleId) {
+          val gains = m.params.mixerGains.toMutableList()
+          while (gains.size < 6) gains.add(0.75f)
+          m.copy(params = m.params.copy(mixerChannels = clamped, mixerGains = gains))
+        } else {
+          m
+        }
+      }
+    engine.updateCircuit(updatedModules, prunedWires)
+    _uiState.update {
+      it.copy(
+        modules = updatedModules,
+        wires = prunedWires,
+        hasUnsavedChanges = true,
+        statusHint = "Mixer set to $clamped channels",
       )
     }
   }
@@ -279,7 +670,8 @@ class CircuitViewModel : ViewModel() {
         modules = updatedModules,
         wires = updatedWires,
         selectedModuleId = null,
-        statusHint = "Removed ${module.type.title}",
+        hasUnsavedChanges = true,
+        statusHint = "Removed ${module.displayTitle()}",
       )
     }
   }
@@ -292,8 +684,8 @@ class CircuitViewModel : ViewModel() {
           pendingPort = port,
           selectedWireId = null,
           statusHint =
-            if (port.direction == PortDirection.OUTPUT) "Tap any input jack to patch wire"
-            else "Tap any output jack to patch wire",
+            if (port.direction == PortDirection.OUTPUT) "Tap input jack"
+            else "Tap output jack",
         )
       }
       return
@@ -319,7 +711,7 @@ class CircuitViewModel : ViewModel() {
   fun connectPorts(outPort: PortRef, inPort: PortRef) {
     if (outPort.direction != PortDirection.OUTPUT || inPort.direction != PortDirection.INPUT) return
     if (outPort.moduleId == inPort.moduleId) {
-      _uiState.update { it.copy(pendingPort = null, statusHint = "Cannot patch a module directly to itself") }
+      _uiState.update { it.copy(pendingPort = null, statusHint = "Cannot patch to self") }
       return
     }
 
@@ -332,7 +724,7 @@ class CircuitViewModel : ViewModel() {
           it.toPortId == inPort.portId
       }
     if (alreadyExists) {
-      _uiState.update { it.copy(pendingPort = null, statusHint = "Jacks already patched") }
+      _uiState.update { it.copy(pendingPort = null, statusHint = "Already patched") }
       return
     }
 
@@ -351,7 +743,8 @@ class CircuitViewModel : ViewModel() {
         wires = updatedWires,
         pendingPort = null,
         selectedWireId = newWire.id,
-        statusHint = "Patched wire",
+        hasUnsavedChanges = true,
+        statusHint = "Patched",
       )
     }
   }
@@ -363,7 +756,8 @@ class CircuitViewModel : ViewModel() {
       it.copy(
         wires = updatedWires,
         selectedWireId = if (it.selectedWireId == wireId) null else it.selectedWireId,
-        statusHint = "Wire disconnected",
+        hasUnsavedChanges = true,
+        statusHint = "Disconnected",
       )
     }
   }
@@ -375,7 +769,7 @@ class CircuitViewModel : ViewModel() {
           if (m.id == moduleId) m.copy(params = transform(m.params)) else m
         }
       engine.updateParamsOnly(updated)
-      state.copy(modules = updated)
+      state.copy(modules = updated, hasUnsavedChanges = true)
     }
   }
 
@@ -415,21 +809,29 @@ class CircuitViewModel : ViewModel() {
       it.copy(
         modules = preset.modules,
         wires = preset.wires,
-        selectedModuleId = preset.modules.firstOrNull { m ->
-          m.type == ModuleType.NPN_TRANSISTOR || m.type == ModuleType.FILTER || m.type == ModuleType.AUDIO_FILE
-        }?.id ?: preset.modules.firstOrNull()?.id,
+        selectedModuleId =
+          preset.modules.firstOrNull { m -> m.type == ModuleType.AMPLIFIER_MACHINE }?.id
+            ?: preset.modules.firstOrNull { m ->
+              m.type == ModuleType.CLASS_A_AMP || m.type == ModuleType.NPN_TRANSISTOR || m.type == ModuleType.FILTER
+            }?.id
+            ?: preset.modules.firstOrNull()?.id,
         selectedWireId = null,
         pendingPort = null,
         activePresetName = preset.name,
+        currentSaveFileName = null,
+        currentSaveDisplayName = null,
+        hasUnsavedChanges = false,
         panX = 20f,
         panY = 54f,
         zoom = 0.74f,
         statusHint = "Loaded ${preset.name}",
       )
     }
+    persistAutosave(_uiState.value)
   }
 
   override fun onCleared() {
+    persistAutosave(_uiState.value)
     super.onCleared()
     engine.stop()
   }

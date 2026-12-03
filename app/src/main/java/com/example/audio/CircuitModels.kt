@@ -10,16 +10,29 @@ enum class ModuleType(
 ) {
   AUDIO_IN("Audio Input", "IN", ModuleCategory.IO, isSingleton = true),
   AUDIO_OUT("Audio Output", "OUT", ModuleCategory.IO, isSingleton = true),
-  AUDIO_FILE("MP3/WAV Player", "FILE", ModuleCategory.SOURCE),
+  AMPLIFIER_MACHINE("Amp Machine", "AMP", ModuleCategory.AMPLIFIER),
+  CLASS_A_AMP("Class-A Tube", "CL-A", ModuleCategory.AMPLIFIER),
+  CLASS_D_AMP("Class-D Power", "CL-D", ModuleCategory.AMPLIFIER),
+  FUZZ_AMP("Fuzz Stack", "FUZZ", ModuleCategory.AMPLIFIER),
+  BRIDGE_AMP("Bridge Amp", "BRDG", ModuleCategory.AMPLIFIER),
+  CUSTOM_AMP("Custom Amp", "SUB", ModuleCategory.AMPLIFIER),
+  PITCH_SHIFTER("Pitch Ctrl", "PITCH", ModuleCategory.AMPLIFIER),
+  SIGNAL_SPLITTER("1→2 Divider", "1:2", ModuleCategory.UTILITY),
+  AUDIO_FILE("Audio File", "FILE", ModuleCategory.SOURCE),
   AC_GENERATOR("AC Wave Gen", "AC", ModuleCategory.SOURCE),
   OSCILLATOR("Oscillator", "VCO", ModuleCategory.SOURCE),
   LFO("LFO", "LFO", ModuleCategory.MODULATION),
   ENVELOPE("Envelope Gen", "ADSR", ModuleCategory.MODULATION),
+  PREAMP("Tube Preamp", "PRE", ModuleCategory.AMPLIFIER),
+  POTENTIOMETER("Potentiometer", "POT", ModuleCategory.PASSIVE),
   RESISTOR("Resistor", "RES", ModuleCategory.PASSIVE),
   CAPACITOR_NP("Non-Pol Cap", "CAP", ModuleCategory.PASSIVE),
   CAPACITOR_POL("Polarized Cap", "ECAP", ModuleCategory.PASSIVE),
   INDUCTOR("Inductor", "IND", ModuleCategory.PASSIVE),
   NPN_TRANSISTOR("NPN Transistor", "NPN", ModuleCategory.PASSIVE),
+  DIODE_CLIPPER("Diode Clipper", "DIODE", ModuleCategory.AMPLIFIER),
+  TRANSFORMER("Transformer", "XFMR", ModuleCategory.AMPLIFIER),
+  SPEAKER_CAB("Speaker Cab", "CAB", ModuleCategory.AMPLIFIER),
   FILTER("Filter", "VCF", ModuleCategory.FILTER_EQ),
   BASS("Bass EQ", "BASS", ModuleCategory.FILTER_EQ),
   TREBLE("Treble EQ", "TREB", ModuleCategory.FILTER_EQ),
@@ -29,6 +42,7 @@ enum class ModuleType(
 
 enum class ModuleCategory {
   IO,
+  AMPLIFIER,
   SOURCE,
   PASSIVE,
   FILTER_EQ,
@@ -73,13 +87,55 @@ enum class PassiveFilterMode(val label: String) {
   SHUNT_LPF("Shunt (LPF)"),
 }
 
+enum class DiodeType(val label: String) {
+  SILICON("Silicon 0.7V"),
+  GERMANIUM("Germanium 0.3V"),
+  LED_ASYM("LED Asym 1.6V"),
+}
+
 enum class InputSourceMode(val label: String) {
-  MICROPHONE("Live Mic"),
-  AUDIO_FILE("MP3/WAV"),
+  MICROPHONE("Mic"),
+  AUDIO_FILE("File"),
   PLUCK("Pluck"),
   NOISE("Noise"),
-  DRONE("Sub Tone"),
+  DRONE("Sub"),
 }
+
+enum class SplitterMode(val label: String) {
+  PARALLEL("1:2 Split"),
+  DIVIDER("R-Divide"),
+  CROSSOVER("X-Over"),
+  PHASE_SPLIT("Phase ±"),
+}
+
+enum class AmpVoicing(val label: String) {
+  STUDIO("Studio"),
+  TUBE("Tube"),
+  HIFI("Hi-Fi"),
+  BASS_PRO("Sub Bass"),
+}
+
+@Immutable
+data class SubPortTarget(
+  val moduleId: String,
+  val portId: String,
+)
+
+@Immutable
+data class CustomAmpDefinition(
+  val id: String,
+  val name: String,
+  val shortTag: String = "SUB",
+  val accentArgb: Long = 0xFF008DA8L,
+  val inputCount: Int = 1,
+  val outputCount: Int = 1,
+  val inputLabels: List<String> = listOf("IN 1"),
+  val outputLabels: List<String> = listOf("OUT 1"),
+  val internalModules: List<SynthModule> = emptyList(),
+  val internalWires: List<WireConnection> = emptyList(),
+  val inputRoutes: Map<String, List<SubPortTarget>> = emptyMap(),
+  val outputRoutes: Map<String, SubPortTarget> = emptyMap(),
+)
 
 @Immutable
 data class ModuleParams(
@@ -97,7 +153,7 @@ data class ModuleParams(
   // Bass / Treble EQ
   val eqGainDb: Float = 6f,
   val eqFreqHz: Float = 110f,
-  // Envelope ADSR (seconds / 0..1 sustain)
+  // Envelope ADSR
   val attackSec: Float = 0.02f,
   val decaySec: Float = 0.35f,
   val sustainLevel: Float = 0.45f,
@@ -114,14 +170,16 @@ data class ModuleParams(
   // Audio Output
   val masterGain: Float = 0.8f,
   val muted: Boolean = false,
-  // Mixer
-  val gainA: Float = 0.7f,
-  val gainB: Float = 0.7f,
+  // Mixer (editable 2..6 channels + legacy gainA/gainB compatibility)
+  val gainA: Float = 0.75f,
+  val gainB: Float = 0.75f,
+  val mixerChannels: Int = 2,
+  val mixerGains: List<Float> = listOf(0.75f, 0.75f, 0.75f, 0.75f, 0.75f, 0.75f),
   // Delay
   val delayMs: Float = 260f,
   val delayFeedback: Float = 0.42f,
   val delayMix: Float = 0.35f,
-  // Passive Electronic & Heavy Components
+  // Passive Electronic Components
   val resistanceOhms: Float = 2200f,
   val capacitanceUf: Float = 2.2f,
   val capMode: PassiveFilterMode = PassiveFilterMode.SERIES_HPF,
@@ -131,6 +189,40 @@ data class ModuleParams(
   val transistorBeta: Float = 120f,
   val baseBias: Float = 0.72f,
   val driveGain: Float = 2.4f,
+  // Amplifier Machine & Multiple Amp Types
+  val ampVoicing: AmpVoicing = AmpVoicing.STUDIO,
+  val ampPitchSemitones: Float = 0f,
+  val ampSpeed: Float = 1.0f,
+  val ampBassDb: Float = 4.0f,
+  val ampTrebleDb: Float = 3.0f,
+  val ampMidDb: Float = 0.0f,
+  val ampCh1Gain: Float = 0.85f,
+  val ampCh2Gain: Float = 0.75f,
+  val ampAuxGain: Float = 0.65f,
+  val ampMasterVol: Float = 0.85f,
+  val preampGain: Float = 3.2f,
+  val preampWarmth: Float = 0.6f,
+  val diodeType: DiodeType = DiodeType.SILICON,
+  val transformerRatio: Float = 1.8f,
+  val potPosition: Float = 0.75f,
+  val cabResonanceHz: Float = 110f,
+  val cabBrightness: Float = 4200f,
+  val classASag: Float = 0.4f,
+  val fuzzBite: Float = 0.55f,
+  // Single Pitch Controller
+  val pitchSemitones: Float = 0f,
+  val pitchCents: Float = 0f,
+  val pitchMix: Float = 1.0f,
+  // 1-to-2 Divider / Splitter
+  val splitterMode: SplitterMode = SplitterMode.PARALLEL,
+  val splitGain1: Float = 1.0f,
+  val splitGain2: Float = 1.0f,
+  val splitDividerRatio: Float = 0.5f,
+  val splitCrossoverHz: Float = 450f,
+  // Custom Amp SubCircuit
+  val customAmpDefId: String = "",
+  val customAmpName: String = "",
+  val customAmpDef: CustomAmpDefinition? = null,
 )
 
 @Immutable
@@ -142,7 +234,14 @@ data class SynthModule(
   val params: ModuleParams = defaultParamsFor(type),
 ) {
   val ports: List<PortDef>
-    get() = portsFor(type)
+    get() = portsFor(this)
+
+  fun displayTitle(): String =
+    if (type == ModuleType.CUSTOM_AMP) {
+      params.customAmpName.ifBlank { params.customAmpDef?.name ?: type.title }
+    } else {
+      type.title
+    }
 }
 
 @Immutable
@@ -163,6 +262,34 @@ data class PresetPatch(
   val wires: List<WireConnection>,
 )
 
+fun portsFor(module: SynthModule): List<PortDef> {
+  if (module.type == ModuleType.MIXER) {
+    val count = module.params.mixerChannels.coerceIn(2, 6)
+    val inputs =
+      (1..count).map { idx ->
+        PortDef("in_$idx", "IN $idx", PortDirection.INPUT, PortSignalKind.AUDIO)
+      }
+    return inputs + PortDef("out", "MIX OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO)
+  }
+  if (module.type == ModuleType.CUSTOM_AMP) {
+    val def = module.params.customAmpDef
+    val inCount = (def?.inputCount ?: 1).coerceIn(1, 4)
+    val outCount = (def?.outputCount ?: 1).coerceIn(1, 3)
+    val inputs =
+      (1..inCount).map { idx ->
+        val label = def?.inputLabels?.getOrNull(idx - 1)?.take(8) ?: "IN $idx"
+        PortDef("in_$idx", label, PortDirection.INPUT, PortSignalKind.AUDIO)
+      }
+    val outputs =
+      (1..outCount).map { idx ->
+        val label = def?.outputLabels?.getOrNull(idx - 1)?.take(8) ?: "OUT $idx"
+        PortDef("out_$idx", label, PortDirection.OUTPUT, PortSignalKind.AUDIO)
+      }
+    return inputs + outputs
+  }
+  return portsFor(module.type)
+}
+
 fun portsFor(type: ModuleType): List<PortDef> =
   when (type) {
     ModuleType.AUDIO_IN ->
@@ -173,6 +300,60 @@ fun portsFor(type: ModuleType): List<PortDef> =
     ModuleType.AUDIO_OUT ->
       listOf(
         PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.AMPLIFIER_MACHINE ->
+      listOf(
+        PortDef("ch1", "CH 1", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("ch2", "CH 2", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("aux", "AUX", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("pitch_cv", "PITCH", PortDirection.INPUT, PortSignalKind.CV),
+        PortDef("main_out", "MAIN", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+        PortDef("sub_out", "SUB", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+        PortDef("pre_out", "PRE", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.CLASS_A_AMP ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("gain_cv", "DRV CV", PortDirection.INPUT, PortSignalKind.CV),
+        PortDef("out", "TUBE OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+        PortDef("pre_out", "CATH OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.CLASS_D_AMP ->
+      listOf(
+        PortDef("in_a", "IN A", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("in_b", "IN B", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "PWM OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+        PortDef("sub_out", "SUB OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.FUZZ_AMP ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("drive_cv", "GAIN CV", PortDirection.INPUT, PortSignalKind.CV),
+        PortDef("out", "STACK", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.BRIDGE_AMP ->
+      listOf(
+        PortDef("in_pos", "+ IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("in_neg", "- IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "BTL OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+        PortDef("inv_out", "INV OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.CUSTOM_AMP ->
+      listOf(
+        PortDef("in_1", "IN 1", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out_1", "OUT 1", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.PITCH_SHIFTER ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("cv", "CV", PortDirection.INPUT, PortSignalKind.CV),
+        PortDef("out", "OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.SIGNAL_SPLITTER ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out_1", "OUT 1", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+        PortDef("out_2", "OUT 2", PortDirection.OUTPUT, PortSignalKind.AUDIO),
       )
     ModuleType.AUDIO_FILE ->
       listOf(
@@ -200,6 +381,16 @@ fun portsFor(type: ModuleType): List<PortDef> =
         PortDef("out", "OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
         PortDef("env", "ENV CV", PortDirection.OUTPUT, PortSignalKind.CV),
       )
+    ModuleType.PREAMP ->
+      listOf(
+        PortDef("in", "GRID", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "PLATE", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.POTENTIOMETER ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "WIPER", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
     ModuleType.RESISTOR ->
       listOf(
         PortDef("in", "TERM A", PortDirection.INPUT, PortSignalKind.AUDIO),
@@ -226,6 +417,21 @@ fun portsFor(type: ModuleType): List<PortDef> =
         PortDef("b", "B (BIAS)", PortDirection.INPUT, PortSignalKind.CV),
         PortDef("e", "E (OUT)", PortDirection.OUTPUT, PortSignalKind.AUDIO),
       )
+    ModuleType.DIODE_CLIPPER ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "CLIP", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.TRANSFORMER ->
+      listOf(
+        PortDef("in", "PRI IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "SEC OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.SPEAKER_CAB ->
+      listOf(
+        PortDef("in", "AMP IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "MIC OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
     ModuleType.FILTER ->
       listOf(
         PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
@@ -244,9 +450,9 @@ fun portsFor(type: ModuleType): List<PortDef> =
       )
     ModuleType.MIXER ->
       listOf(
-        PortDef("in_a", "IN A", PortDirection.INPUT, PortSignalKind.AUDIO),
-        PortDef("in_b", "IN B", PortDirection.INPUT, PortSignalKind.AUDIO),
-        PortDef("out", "OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+        PortDef("in_1", "IN 1", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("in_2", "IN 2", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "MIX OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
       )
     ModuleType.DELAY ->
       listOf(
@@ -259,6 +465,71 @@ fun defaultParamsFor(type: ModuleType): ModuleParams =
   when (type) {
     ModuleType.AUDIO_IN -> ModuleParams(inputSource = InputSourceMode.PLUCK, inputGain = 0.85f)
     ModuleType.AUDIO_OUT -> ModuleParams(masterGain = 0.8f, muted = false)
+    ModuleType.AMPLIFIER_MACHINE ->
+      ModuleParams(
+        ampVoicing = AmpVoicing.STUDIO,
+        ampPitchSemitones = 0f,
+        ampSpeed = 1.0f,
+        ampBassDb = 4f,
+        ampTrebleDb = 2.5f,
+        ampMidDb = 0f,
+        ampCh1Gain = 0.85f,
+        ampCh2Gain = 0.75f,
+        ampAuxGain = 0.65f,
+        ampMasterVol = 0.85f,
+        driveGain = 1.35f,
+      )
+    ModuleType.CLASS_A_AMP ->
+      ModuleParams(
+        preampGain = 2.6f,
+        preampWarmth = 0.65f,
+        classASag = 0.45f,
+        ampBassDb = 3f,
+        ampTrebleDb = 2f,
+        ampMasterVol = 0.88f,
+      )
+    ModuleType.CLASS_D_AMP ->
+      ModuleParams(
+        ampCh1Gain = 0.9f,
+        ampCh2Gain = 0.9f,
+        ampBassDb = 2.5f,
+        ampTrebleDb = 2f,
+        ampMasterVol = 0.95f,
+        driveGain = 1.15f,
+      )
+    ModuleType.FUZZ_AMP ->
+      ModuleParams(
+        driveGain = 3.8f,
+        fuzzBite = 0.55f,
+        ampBassDb = 3.5f,
+        ampTrebleDb = 1.5f,
+        ampMasterVol = 0.82f,
+      )
+    ModuleType.BRIDGE_AMP ->
+      ModuleParams(
+        preampGain = 2.2f,
+        ampBassDb = 2f,
+        ampTrebleDb = 2f,
+        ampMasterVol = 0.9f,
+      )
+    ModuleType.CUSTOM_AMP ->
+      ModuleParams(
+        driveGain = 1.0f,
+        ampPitchSemitones = 0f,
+        ampBassDb = 0f,
+        ampTrebleDb = 0f,
+        ampMasterVol = 1.0f,
+      )
+    ModuleType.PITCH_SHIFTER ->
+      ModuleParams(pitchSemitones = 0f, pitchCents = 0f, pitchMix = 1.0f)
+    ModuleType.SIGNAL_SPLITTER ->
+      ModuleParams(
+        splitterMode = SplitterMode.PARALLEL,
+        splitGain1 = 1.0f,
+        splitGain2 = 1.0f,
+        splitDividerRatio = 0.5f,
+        splitCrossoverHz = 450f,
+      )
     ModuleType.AUDIO_FILE -> ModuleParams(inputGain = 0.9f, fileLoop = true, filePlaying = true, fileSpeed = 1f)
     ModuleType.AC_GENERATOR ->
       ModuleParams(
@@ -275,6 +546,8 @@ fun defaultParamsFor(type: ModuleType): ModuleParams =
       ModuleParams(waveform = WaveformType.SINE, frequencyHz = 2.4f, level = 0.65f)
     ModuleType.ENVELOPE ->
       ModuleParams(attackSec = 0.015f, decaySec = 0.32f, sustainLevel = 0.45f, releaseSec = 0.45f)
+    ModuleType.PREAMP -> ModuleParams(preampGain = 3.0f, preampWarmth = 0.6f)
+    ModuleType.POTENTIOMETER -> ModuleParams(potPosition = 0.75f)
     ModuleType.RESISTOR -> ModuleParams(resistanceOhms = 2200f)
     ModuleType.CAPACITOR_NP ->
       ModuleParams(capacitanceUf = 1.0f, capMode = PassiveFilterMode.SERIES_HPF, resistanceOhms = 1000f)
@@ -289,6 +562,12 @@ fun defaultParamsFor(type: ModuleType): ModuleParams =
       ModuleParams(inductanceMh = 80f, inductorSeriesLpf = true, resistanceOhms = 470f)
     ModuleType.NPN_TRANSISTOR ->
       ModuleParams(transistorBeta = 140f, baseBias = 0.75f, driveGain = 2.6f)
+    ModuleType.DIODE_CLIPPER ->
+      ModuleParams(diodeType = DiodeType.SILICON, driveGain = 2.4f)
+    ModuleType.TRANSFORMER ->
+      ModuleParams(transformerRatio = 1.8f, preampWarmth = 0.4f)
+    ModuleType.SPEAKER_CAB ->
+      ModuleParams(cabResonanceHz = 110f, cabBrightness = 4200f)
     ModuleType.FILTER ->
       ModuleParams(
         filterMode = FilterMode.LOW_PASS,
@@ -298,6 +577,12 @@ fun defaultParamsFor(type: ModuleType): ModuleParams =
       )
     ModuleType.BASS -> ModuleParams(eqFreqHz = 110f, eqGainDb = 6f)
     ModuleType.TREBLE -> ModuleParams(eqFreqHz = 4200f, eqGainDb = 4f)
-    ModuleType.MIXER -> ModuleParams(gainA = 0.75f, gainB = 0.75f)
+    ModuleType.MIXER ->
+      ModuleParams(
+        mixerChannels = 2,
+        mixerGains = listOf(0.75f, 0.75f, 0.75f, 0.75f, 0.75f, 0.75f),
+        gainA = 0.75f,
+        gainB = 0.75f,
+      )
     ModuleType.DELAY -> ModuleParams(delayMs = 260f, delayFeedback = 0.42f, delayMix = 0.35f)
   }

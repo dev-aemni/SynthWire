@@ -10,6 +10,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -27,30 +29,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ShowChart
-import androidx.compose.material.icons.rounded.AudioFile
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Equalizer
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Hearing
-import androidx.compose.material.icons.rounded.Loop
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Speaker
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Waves
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -61,8 +53,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -70,14 +62,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.LabBgDeep
 import com.example.ui.theme.LabGridMajor
 import com.example.ui.theme.LabGridMinor
 import com.example.ui.theme.LabInset
-import com.example.ui.theme.LabSurface
-import com.example.ui.theme.LabSurfaceElevated
 import com.example.ui.theme.NeuShadowDark
 import com.example.ui.theme.PhosphorCyan
 import com.example.ui.theme.SignalAmber
@@ -88,6 +79,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.StateFlow
 
 private data class DragWireState(
   val startPort: PortRef,
@@ -100,7 +92,7 @@ private data class DragWireState(
 @Composable
 fun CircuitCanvas(
   uiState: CircuitUiState,
-  telemetry: AudioTelemetry,
+  telemetryFlow: StateFlow<AudioTelemetry>,
   onPanZoom: (Float, Float, Float) -> Unit,
   onSelectModule: (String?) -> Unit,
   onSelectWire: (String?) -> Unit,
@@ -111,33 +103,35 @@ fun CircuitCanvas(
   modifier: Modifier = Modifier,
 ) {
   val density = LocalDensity.current.density
-  val infiniteTransition = rememberInfiniteTransition(label = "circuit_pulse")
-  val pulsePhase by
-    infiniteTransition.animateFloat(
-      initialValue = 0f,
-      targetValue = 1f,
-      animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
-      label = "wire_flow",
-    )
-
   var dragWire by remember { mutableStateOf<DragWireState?>(null) }
 
   val moduleMap = remember(uiState.modules) { uiState.modules.associateBy { it.id } }
+
+  // Keep latest state in rememberUpdatedState so pointerInput(Unit) NEVER restarts mid-pan/zoom!
+  val latestPanX by rememberUpdatedState(uiState.panX)
+  val latestPanY by rememberUpdatedState(uiState.panY)
+  val latestZoom by rememberUpdatedState(uiState.zoom)
+  val latestWires by rememberUpdatedState(uiState.wires)
+  val latestModules by rememberUpdatedState(uiState.modules)
+  val latestModuleMap by rememberUpdatedState(moduleMap)
+  val latestOnPanZoom by rememberUpdatedState(onPanZoom)
+  val latestOnSelectModule by rememberUpdatedState(onSelectModule)
+  val latestOnSelectWire by rememberUpdatedState(onSelectWire)
 
   fun findSnapTarget(
     startPort: PortRef,
     pointerScreenPx: Offset,
   ): Pair<PortRef, Offset>? {
-    val maxSnapPx = 42f * density
+    val maxSnapPx = 44f * density
     var bestDist = Float.MAX_VALUE
     var best: Pair<PortRef, Offset>? = null
-    for (m in uiState.modules) {
+    for (m in latestModules) {
       if (m.id == startPort.moduleId) continue
       for (p in m.ports) {
         if (p.direction == startPort.direction) continue
         val world = CircuitGeometry.portWorldDp(m, p.id) ?: continue
         val scr =
-          CircuitGeometry.worldDpToScreenPx(world, uiState.panX, uiState.panY, uiState.zoom, density)
+          CircuitGeometry.worldDpToScreenPx(world, latestPanX, latestPanY, latestZoom, density)
         val dist = hypot(scr.x - pointerScreenPx.x, scr.y - pointerScreenPx.y)
         if (dist < maxSnapPx && dist < bestDist) {
           bestDist = dist
@@ -153,80 +147,43 @@ fun CircuitCanvas(
       modifier
         .fillMaxSize()
         .background(LabBgDeep)
-        .pointerInput(uiState.panX, uiState.panY, uiState.zoom, density) {
+        .pointerInput(Unit) {
           detectTransformGestures { _, pan, zoomChange, _ ->
-            onPanZoom(pan.x / density, pan.y / density, zoomChange)
+            latestOnPanZoom(pan.x / density, pan.y / density, zoomChange)
           }
         }
-        .pointerInput(uiState.wires, uiState.modules, uiState.panX, uiState.panY, uiState.zoom, density) {
+        .pointerInput(Unit) {
           detectTapGestures { tapOffset ->
             val hitWire =
               findNearestWire(
                 tapPx = tapOffset,
-                wires = uiState.wires,
-                moduleMap = moduleMap,
-                panX = uiState.panX,
-                panY = uiState.panY,
-                zoom = uiState.zoom,
+                wires = latestWires,
+                moduleMap = latestModuleMap,
+                panX = latestPanX,
+                panY = latestPanY,
+                zoom = latestZoom,
                 density = density,
                 thresholdPx = 22f * density,
               )
             if (hitWire != null) {
-              onSelectWire(hitWire.id)
+              latestOnSelectWire(hitWire.id)
             } else {
-              onSelectModule(null)
-              onSelectWire(null)
+              latestOnSelectModule(null)
+              latestOnSelectWire(null)
             }
           }
         }
   ) {
-    // Grid & Patch Wires Layer
-    Canvas(modifier = Modifier.fillMaxSize()) {
-      drawNeumorphicLabGrid(uiState.panX, uiState.panY, uiState.zoom, density)
+    // Isolated Wire & Grid Canvas: only this Canvas reads telemetryFlow so Module cards NEVER recompose on audio ticks!
+    WireAndGridCanvasLayer(
+      uiState = uiState,
+      moduleMap = moduleMap,
+      telemetryFlow = telemetryFlow,
+      dragWire = dragWire,
+      density = density,
+    )
 
-      for (wire in uiState.wires) {
-        val fromMod = moduleMap[wire.fromModuleId] ?: continue
-        val toMod = moduleMap[wire.toModuleId] ?: continue
-        val fromWorld = CircuitGeometry.portWorldDp(fromMod, wire.fromPortId) ?: continue
-        val toWorld = CircuitGeometry.portWorldDp(toMod, wire.toPortId) ?: continue
-        val p1 = CircuitGeometry.worldDpToScreenPx(fromWorld, uiState.panX, uiState.panY, uiState.zoom, density)
-        val p2 = CircuitGeometry.worldDpToScreenPx(toWorld, uiState.panX, uiState.panY, uiState.zoom, density)
-        val fromPortDef = fromMod.ports.find { it.id == wire.fromPortId }
-        val wireColor =
-          if (fromPortDef?.kind == PortSignalKind.CV) SignalAmber else PhosphorCyan
-        val rms = telemetry.wireLevels[wire.id] ?: 0f
-        val isSelected = uiState.selectedWireId == wire.id
-
-        drawAnimatedWire(
-          start = p1,
-          end = p2,
-          color = wireColor,
-          rmsLevel = rms,
-          isSelected = isSelected,
-          pulsePhase = pulsePhase,
-          density = density,
-          zoom = uiState.zoom,
-        )
-      }
-
-      dragWire?.let { dw ->
-        val end = dw.snappedScreenPx ?: dw.currentScreenPx
-        val (p1, p2) =
-          if (dw.startPort.direction == PortDirection.OUTPUT) dw.startScreenPx to end
-          else end to dw.startScreenPx
-        val previewColor =
-          if (dw.startPort.kind == PortSignalKind.CV) SignalAmber else PhosphorCyan
-        drawPreviewWire(
-          start = p1,
-          end = p2,
-          color = if (dw.snappedTarget != null) previewColor else previewColor.copy(alpha = 0.75f),
-          snapped = dw.snappedTarget != null,
-          density = density,
-        )
-      }
-    }
-
-    // World-space Neumorphic Module Cards Layer
+    // World-space Color-Tinted Neumorphic Module Cards Layer
     Box(
       modifier =
         Modifier
@@ -241,23 +198,22 @@ fun CircuitCanvas(
     ) {
       for (module in uiState.modules) {
         val isSelected = uiState.selectedModuleId == module.id
-        val level = telemetry.moduleLevels[module.id] ?: 0f
+        val connectedPorts =
+          remember(uiState.wires, module.id) {
+            uiState.wires
+              .flatMap { w ->
+                buildList {
+                  if (w.fromModuleId == module.id) add(w.fromPortId)
+                  if (w.toModuleId == module.id) add(w.toPortId)
+                }
+              }
+              .toSet()
+          }
         ModuleNodeCard(
           module = module,
           isSelected = isSelected,
-          signalLevel = level,
           pendingPort = uiState.pendingPort,
-          connectedPorts =
-            remember(uiState.wires, module.id) {
-              uiState.wires
-                .flatMap { w ->
-                  buildList {
-                    if (w.fromModuleId == module.id) add(w.fromPortId)
-                    if (w.toModuleId == module.id) add(w.toPortId)
-                  }
-                }
-                .toSet()
-            },
+          connectedPorts = connectedPorts,
           snappedPortId =
             dragWire?.snappedTarget?.takeIf { it.moduleId == module.id }?.portId,
           onSelect = { onSelectModule(module.id) },
@@ -267,7 +223,7 @@ fun CircuitCanvas(
             val world = CircuitGeometry.portWorldDp(module, portRef.portId)
             if (world != null) {
               val scr =
-                CircuitGeometry.worldDpToScreenPx(world, uiState.panX, uiState.panY, uiState.zoom, density)
+                CircuitGeometry.worldDpToScreenPx(world, latestPanX, latestPanY, latestZoom, density)
               dragWire = DragWireState(portRef, scr, scr, null, null)
             }
           },
@@ -275,8 +231,8 @@ fun CircuitCanvas(
             dragWire?.let { cur ->
               val nextScr =
                 Offset(
-                  cur.currentScreenPx.x + deltaWorldDp.x * density * uiState.zoom,
-                  cur.currentScreenPx.y + deltaWorldDp.y * density * uiState.zoom,
+                  cur.currentScreenPx.x + deltaWorldDp.x * density * latestZoom,
+                  cur.currentScreenPx.y + deltaWorldDp.y * density * latestZoom,
                 )
               val snap = findSnapTarget(cur.startPort, nextScr)
               dragWire =
@@ -304,6 +260,108 @@ fun CircuitCanvas(
         )
       }
     }
+
+    // Lightweight Signal LED Dot Overlay (decoupled from cards so LEDs pulse smoothly without recomposing cards)
+    SignalLedOverlayLayer(
+      modules = uiState.modules,
+      telemetryFlow = telemetryFlow,
+      panX = uiState.panX,
+      panY = uiState.panY,
+      zoom = uiState.zoom,
+      density = density,
+    )
+  }
+}
+
+@Composable
+private fun WireAndGridCanvasLayer(
+  uiState: CircuitUiState,
+  moduleMap: Map<String, SynthModule>,
+  telemetryFlow: StateFlow<AudioTelemetry>,
+  dragWire: DragWireState?,
+  density: Float,
+) {
+  val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+  val infiniteTransition = rememberInfiniteTransition(label = "circuit_pulse")
+  val pulsePhase by
+    infiniteTransition.animateFloat(
+      initialValue = 0f,
+      targetValue = 1f,
+      animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
+      label = "wire_flow",
+    )
+  val sharedMeasure = remember { PathMeasure() }
+
+  Canvas(modifier = Modifier.fillMaxSize()) {
+    drawNeumorphicLabGrid(uiState.panX, uiState.panY, uiState.zoom, density)
+
+    for (wire in uiState.wires) {
+      val fromMod = moduleMap[wire.fromModuleId] ?: continue
+      val toMod = moduleMap[wire.toModuleId] ?: continue
+      val fromWorld = CircuitGeometry.portWorldDp(fromMod, wire.fromPortId) ?: continue
+      val toWorld = CircuitGeometry.portWorldDp(toMod, wire.toPortId) ?: continue
+      val p1 = CircuitGeometry.worldDpToScreenPx(fromWorld, uiState.panX, uiState.panY, uiState.zoom, density)
+      val p2 = CircuitGeometry.worldDpToScreenPx(toWorld, uiState.panX, uiState.panY, uiState.zoom, density)
+      val fromPortDef = fromMod.ports.find { it.id == wire.fromPortId }
+      val wireColor =
+        if (fromPortDef?.kind == PortSignalKind.CV) SignalAmber else PhosphorCyan
+      val rms = telemetry.wireLevels[wire.id] ?: 0f
+      val isSelected = uiState.selectedWireId == wire.id
+
+      drawAnimatedWire(
+        start = p1,
+        end = p2,
+        color = wireColor,
+        rmsLevel = rms,
+        isSelected = isSelected,
+        pulsePhase = pulsePhase,
+        density = density,
+        zoom = uiState.zoom,
+        measure = sharedMeasure,
+      )
+    }
+
+    dragWire?.let { dw ->
+      val end = dw.snappedScreenPx ?: dw.currentScreenPx
+      val (p1, p2) =
+        if (dw.startPort.direction == PortDirection.OUTPUT) dw.startScreenPx to end
+        else end to dw.startScreenPx
+      val previewColor =
+        if (dw.startPort.kind == PortSignalKind.CV) SignalAmber else PhosphorCyan
+      drawPreviewWire(
+        start = p1,
+        end = p2,
+        color = if (dw.snappedTarget != null) previewColor else previewColor.copy(alpha = 0.75f),
+        snapped = dw.snappedTarget != null,
+        density = density,
+      )
+    }
+  }
+}
+
+@Composable
+private fun SignalLedOverlayLayer(
+  modules: List<SynthModule>,
+  telemetryFlow: StateFlow<AudioTelemetry>,
+  panX: Float,
+  panY: Float,
+  zoom: Float,
+  density: Float,
+) {
+  val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+  Canvas(modifier = Modifier.fillMaxSize()) {
+    for (m in modules) {
+      val level = telemetry.moduleLevels[m.id] ?: 0f
+      if (level <= 0.02f) continue
+      val accent = CircuitGeometry.accentColorFor(m)
+      val w = CircuitGeometry.nodeWidthDp(m)
+      val ledWorld = Offset(m.x + w - 18f, m.y + CircuitGeometry.HEADER_HEIGHT_DP * 0.5f)
+      val ledPx = CircuitGeometry.worldDpToScreenPx(ledWorld, panX, panY, zoom, density)
+      val r = (4f * density * zoom).coerceIn(2.5f, 8f)
+      val alpha = (level * 1.4f).coerceIn(0f, 0.95f)
+      drawCircle(color = accent.copy(alpha = alpha * 0.35f), radius = r * 1.9f, center = ledPx)
+      drawCircle(color = accent.copy(alpha = alpha), radius = r, center = ledPx)
+    }
   }
 }
 
@@ -311,7 +369,6 @@ fun CircuitCanvas(
 private fun ModuleNodeCard(
   module: SynthModule,
   isSelected: Boolean,
-  signalLevel: Float,
   pendingPort: PortRef?,
   connectedPorts: Set<String>,
   snappedPortId: String?,
@@ -325,21 +382,27 @@ private fun ModuleNodeCard(
   onQuickTrigger: () -> Unit,
 ) {
   val density = LocalDensity.current.density
-  val accent = CircuitGeometry.accentColorFor(module.type)
+  val accent = CircuitGeometry.accentColorFor(module)
+  val cardColor = CircuitGeometry.cardSurfaceColorFor(module, isSelected)
+  val totalW = CircuitGeometry.nodeWidthDp(module)
   val totalH = CircuitGeometry.nodeHeightDp(module)
-  val inputPorts = remember(module.type) { module.ports.filter { it.direction == PortDirection.INPUT } }
-  val outputPorts = remember(module.type) { module.ports.filter { it.direction == PortDirection.OUTPUT } }
+  val ports = remember(module.type, module.params.mixerChannels, module.params.customAmpDef) { module.ports }
+  val inputPorts = remember(ports) { ports.filter { it.direction == PortDirection.INPUT } }
+  val outputPorts = remember(ports) { ports.filter { it.direction == PortDirection.OUTPUT } }
   val maxRows = max(1, max(inputPorts.size, outputPorts.size))
+
+  val latestOnSelect by rememberUpdatedState(onSelect)
+  val latestOnMoveDelta by rememberUpdatedState(onMoveDelta)
 
   Box(
     modifier =
       Modifier
         .offset { IntOffset((module.x * density).roundToInt(), (module.y * density).roundToInt()) }
-        .width(CircuitGeometry.NODE_WIDTH_DP.dp)
+        .width(totalW.dp)
         .height(totalH.dp)
         .testTag("module_node_${module.id}")
   ) {
-    // Soft White Neumorphic Hardware Block
+    // Tinted Soft White Neumorphic Hardware Block with single unified low-latency drag+tap gesture
     Box(
       modifier =
         Modifier
@@ -347,54 +410,75 @@ private fun ModuleNodeCard(
           .padding(horizontal = 6.dp)
           .neuRaised(
             cornerRadius = 14.dp,
-            elevation = if (isSelected) 7.dp else 5.dp,
-            surfaceColor = if (isSelected) LabSurfaceElevated else LabSurface,
+            elevation = if (isSelected) 6.dp else 4.dp,
+            surfaceColor = cardColor,
           )
           .then(
-            if (isSelected) Modifier.border(1.5.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(14.dp))
-            else Modifier
+            if (isSelected) Modifier.border(1.8.dp, accent, RoundedCornerShape(14.dp))
+            else Modifier.border(0.8.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
           )
           .clip(RoundedCornerShape(14.dp))
           .pointerInput(module.id) {
-            detectTapGestures { onSelect() }
-          }
-          .pointerInput(module.id) {
-            detectDragGestures(
-              onDragStart = { onSelect() },
-              onDrag = { change, dragAmount ->
-                change.consume()
-                onMoveDelta(dragAmount.x / density, dragAmount.y / density)
-              },
-            )
+            awaitEachGesture {
+              val down = awaitFirstDown(requireUnconsumed = false)
+              var moved = false
+              var totalDx = 0f
+              var totalDy = 0f
+              val slopPx = 4f * density
+
+              while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) {
+                  if (!moved) {
+                    latestOnSelect()
+                  }
+                  break
+                }
+                val delta = change.positionChange()
+                if (delta != Offset.Zero) {
+                  totalDx += delta.x
+                  totalDy += delta.y
+                  if (!moved && hypot(totalDx, totalDy) > slopPx) {
+                    moved = true
+                    latestOnSelect()
+                  }
+                  if (moved) {
+                    change.consume()
+                    latestOnMoveDelta(delta.x / density, delta.y / density)
+                  }
+                }
+              }
+            }
           }
     ) {
       Column(modifier = Modifier.fillMaxSize()) {
-        // Header Row with Schematic Glyph + Title + Signal LED
+        // Colored Tint Header Strip with Schematic Glyph + Title + Passive LED Socket
         Row(
           verticalAlignment = Alignment.CenterVertically,
           modifier =
             Modifier
               .fillMaxWidth()
               .height(CircuitGeometry.HEADER_HEIGHT_DP.dp)
+              .background(accent.copy(alpha = 0.11f))
               .padding(horizontal = 10.dp),
         ) {
           ComponentBadgeGlyph(type = module.type, accent = accent)
           Spacer(Modifier.width(6.dp))
           Text(
-            text = module.type.title.uppercase(),
+            text = module.displayTitle().uppercase(),
             style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
             color = InkPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
           )
-          val ledAlpha = (0.28f + signalLevel * 1.4f).coerceIn(0.28f, 1f)
           Box(
             modifier =
               Modifier
                 .size(8.dp)
                 .clip(CircleShape)
-                .background(accent.copy(alpha = ledAlpha))
+                .background(accent.copy(alpha = 0.25f))
           )
         }
 
@@ -405,14 +489,14 @@ private fun ModuleNodeCard(
           modifier =
             Modifier
               .fillMaxWidth()
-              .padding(horizontal = 8.dp)
-              .height(CircuitGeometry.SUMMARY_HEIGHT_DP.dp)
-              .neuInset(cornerRadius = 7.dp, fillColor = LabInset)
+              .padding(horizontal = 8.dp, vertical = 2.dp)
+              .height((CircuitGeometry.SUMMARY_HEIGHT_DP - 4f).dp)
+              .neuInset(cornerRadius = 7.dp, fillColor = LabInset.copy(alpha = 0.85f))
               .padding(horizontal = 8.dp),
         ) {
           Text(
             text = formatModuleSummary(module),
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
             color = InkPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -428,7 +512,7 @@ private fun ModuleNodeCard(
                   .clip(RoundedCornerShape(4.dp))
                   .background(SignalAmber.copy(alpha = 0.18f))
                   .clickable { onQuickTrigger() }
-                  .padding(horizontal = 5.dp, vertical = 2.dp),
+                  .padding(horizontal = 5.dp, vertical = 1.dp),
             )
           }
         }
@@ -464,7 +548,7 @@ private fun ModuleNodeCard(
     }
 
     // Physical Patch Jacks overlaid on left/right edges
-    for (port in module.ports) {
+    for (port in ports) {
       val local = CircuitGeometry.portLocalOffsetDp(module, port.id) ?: continue
       val portRef = PortRef(module.id, port.id, port.direction, port.kind)
       val isPending =
@@ -472,7 +556,7 @@ private fun ModuleNodeCard(
       val isSnapped = snappedPortId == port.id
       val isConnected = connectedPorts.contains(port.id)
       val jackColor = if (port.kind == PortSignalKind.CV) SignalAmber else PhosphorCyan
-      val hitSizeDp = 24f
+      val hitSizeDp = 26f
 
       Box(
         contentAlignment = Alignment.Center,
@@ -504,7 +588,7 @@ private fun ModuleNodeCard(
         Box(
           modifier =
             Modifier
-              .size(if (isPending || isSnapped) 16.dp else 13.dp)
+              .size(if (isPending || isSnapped) 17.dp else 13.dp)
               .clip(CircleShape)
               .background(
                 when {
@@ -525,93 +609,343 @@ private fun ModuleNodeCard(
 }
 
 @Composable
-private fun ComponentBadgeGlyph(type: ModuleType, accent: Color) {
-  when (type) {
-    ModuleType.RESISTOR,
-    ModuleType.CAPACITOR_NP,
-    ModuleType.CAPACITOR_POL,
-    ModuleType.INDUCTOR,
-    ModuleType.NPN_TRANSISTOR,
-    ModuleType.AC_GENERATOR -> {
-      Canvas(modifier = Modifier.size(18.dp)) {
-        val w = size.width
-        val h = size.height
-        val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        when (type) {
-          ModuleType.RESISTOR -> {
-            val p =
-              Path().apply {
-                moveTo(0f, h * 0.5f)
-                lineTo(w * 0.18f, h * 0.5f)
-                lineTo(w * 0.28f, h * 0.22f)
-                lineTo(w * 0.44f, h * 0.78f)
-                lineTo(w * 0.60f, h * 0.22f)
-                lineTo(w * 0.74f, h * 0.78f)
-                lineTo(w * 0.84f, h * 0.5f)
-                lineTo(w, h * 0.5f)
-              }
-            drawPath(p, accent, style = stroke)
+fun ComponentBadgeGlyph(type: ModuleType, accent: Color, modifier: Modifier = Modifier) {
+  Canvas(modifier = modifier.size(18.dp)) {
+    val w = size.width
+    val h = size.height
+    val sw = 1.7.dp.toPx()
+    val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    when (type) {
+      ModuleType.RESISTOR -> {
+        val p =
+          Path().apply {
+            moveTo(0f, h * 0.5f)
+            lineTo(w * 0.18f, h * 0.5f)
+            lineTo(w * 0.28f, h * 0.22f)
+            lineTo(w * 0.44f, h * 0.78f)
+            lineTo(w * 0.60f, h * 0.22f)
+            lineTo(w * 0.74f, h * 0.78f)
+            lineTo(w * 0.84f, h * 0.5f)
+            lineTo(w, h * 0.5f)
           }
-          ModuleType.CAPACITOR_NP -> {
-            drawLine(accent, Offset(0f, h * 0.5f), Offset(w * 0.38f, h * 0.5f), strokeWidth = stroke.width)
-            drawLine(accent, Offset(w * 0.38f, h * 0.18f), Offset(w * 0.38f, h * 0.82f), strokeWidth = stroke.width)
-            drawLine(accent, Offset(w * 0.62f, h * 0.18f), Offset(w * 0.62f, h * 0.82f), strokeWidth = stroke.width)
-            drawLine(accent, Offset(w * 0.62f, h * 0.5f), Offset(w, h * 0.5f), strokeWidth = stroke.width)
-          }
-          ModuleType.CAPACITOR_POL -> {
-            drawLine(accent, Offset(0f, h * 0.5f), Offset(w * 0.36f, h * 0.5f), strokeWidth = stroke.width)
-            drawLine(accent, Offset(w * 0.36f, h * 0.16f), Offset(w * 0.36f, h * 0.84f), strokeWidth = stroke.width)
-            // Curved negative plate
-            val curve =
-              Path().apply {
-                moveTo(w * 0.68f, h * 0.18f)
-                quadraticTo(w * 0.52f, h * 0.5f, w * 0.68f, h * 0.82f)
-              }
-            drawPath(curve, accent, style = stroke)
-            drawLine(accent, Offset(w * 0.62f, h * 0.5f), Offset(w, h * 0.5f), strokeWidth = stroke.width)
-            // Small + mark
-            drawLine(accent, Offset(w * 0.1f, h * 0.24f), Offset(w * 0.24f, h * 0.24f), strokeWidth = 1.2.dp.toPx())
-            drawLine(accent, Offset(w * 0.17f, h * 0.17f), Offset(w * 0.17f, h * 0.31f), strokeWidth = 1.2.dp.toPx())
-          }
-          ModuleType.INDUCTOR -> {
-            val coils =
-              Path().apply {
-                moveTo(0f, h * 0.65f)
-                quadraticTo(w * 0.16f, h * 0.15f, w * 0.33f, h * 0.65f)
-                quadraticTo(w * 0.50f, h * 0.15f, w * 0.67f, h * 0.65f)
-                quadraticTo(w * 0.84f, h * 0.15f, w, h * 0.65f)
-              }
-            drawPath(coils, accent, style = stroke)
-          }
-          ModuleType.NPN_TRANSISTOR -> {
-            drawCircle(accent, radius = w * 0.44f, style = Stroke(1.3.dp.toPx()))
-            // Base bar + leads
-            drawLine(accent, Offset(w * 0.34f, h * 0.26f), Offset(w * 0.34f, h * 0.74f), strokeWidth = stroke.width)
-            drawLine(accent, Offset(w * 0.08f, h * 0.5f), Offset(w * 0.34f, h * 0.5f), strokeWidth = stroke.width)
-            drawLine(accent, Offset(w * 0.34f, h * 0.38f), Offset(w * 0.78f, h * 0.2f), strokeWidth = stroke.width)
-            drawLine(accent, Offset(w * 0.34f, h * 0.62f), Offset(w * 0.78f, h * 0.8f), strokeWidth = stroke.width)
-          }
-          ModuleType.AC_GENERATOR -> {
-            drawCircle(accent, radius = w * 0.44f, style = Stroke(1.3.dp.toPx()))
-            val sine =
-              Path().apply {
-                moveTo(w * 0.2f, h * 0.5f)
-                quadraticTo(w * 0.35f, h * 0.2f, w * 0.5f, h * 0.5f)
-                quadraticTo(w * 0.65f, h * 0.8f, w * 0.8f, h * 0.5f)
-              }
-            drawPath(sine, accent, style = stroke)
-          }
-          else -> {}
-        }
+        drawPath(p, accent, style = stroke)
       }
-    }
-    else -> {
-      Icon(
-        imageVector = iconForModule(type),
-        contentDescription = type.title,
-        tint = accent,
-        modifier = Modifier.size(16.dp),
-      )
+      ModuleType.POTENTIOMETER -> {
+        val p =
+          Path().apply {
+            moveTo(0f, h * 0.62f)
+            lineTo(w * 0.2f, h * 0.62f)
+            lineTo(w * 0.32f, h * 0.36f)
+            lineTo(w * 0.48f, h * 0.82f)
+            lineTo(w * 0.64f, h * 0.36f)
+            lineTo(w * 0.78f, h * 0.62f)
+            lineTo(w, h * 0.62f)
+          }
+        drawPath(p, accent, style = stroke)
+        // Wiper arrow pointing down
+        drawLine(accent, Offset(w * 0.5f, h * 0.05f), Offset(w * 0.5f, h * 0.35f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.38f, h * 0.24f), Offset(w * 0.5f, h * 0.36f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.62f, h * 0.24f), Offset(w * 0.5f, h * 0.36f), strokeWidth = sw)
+      }
+      ModuleType.CAPACITOR_NP -> {
+        drawLine(accent, Offset(0f, h * 0.5f), Offset(w * 0.38f, h * 0.5f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.38f, h * 0.18f), Offset(w * 0.38f, h * 0.82f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.62f, h * 0.18f), Offset(w * 0.62f, h * 0.82f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.62f, h * 0.5f), Offset(w, h * 0.5f), strokeWidth = sw)
+      }
+      ModuleType.CAPACITOR_POL -> {
+        drawLine(accent, Offset(0f, h * 0.5f), Offset(w * 0.36f, h * 0.5f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.36f, h * 0.16f), Offset(w * 0.36f, h * 0.84f), strokeWidth = sw)
+        val curve =
+          Path().apply {
+            moveTo(w * 0.68f, h * 0.18f)
+            quadraticTo(w * 0.52f, h * 0.5f, w * 0.68f, h * 0.82f)
+          }
+        drawPath(curve, accent, style = stroke)
+        drawLine(accent, Offset(w * 0.62f, h * 0.5f), Offset(w, h * 0.5f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.1f, h * 0.24f), Offset(w * 0.24f, h * 0.24f), strokeWidth = 1.2.dp.toPx())
+        drawLine(accent, Offset(w * 0.17f, h * 0.17f), Offset(w * 0.17f, h * 0.31f), strokeWidth = 1.2.dp.toPx())
+      }
+      ModuleType.INDUCTOR -> {
+        val coils =
+          Path().apply {
+            moveTo(0f, h * 0.65f)
+            quadraticTo(w * 0.16f, h * 0.15f, w * 0.33f, h * 0.65f)
+            quadraticTo(w * 0.50f, h * 0.15f, w * 0.67f, h * 0.65f)
+            quadraticTo(w * 0.84f, h * 0.15f, w, h * 0.65f)
+          }
+        drawPath(coils, accent, style = stroke)
+      }
+      ModuleType.NPN_TRANSISTOR -> {
+        drawCircle(accent, radius = w * 0.44f, style = Stroke(1.3.dp.toPx()))
+        drawLine(accent, Offset(w * 0.34f, h * 0.26f), Offset(w * 0.34f, h * 0.74f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.08f, h * 0.5f), Offset(w * 0.34f, h * 0.5f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.34f, h * 0.38f), Offset(w * 0.78f, h * 0.2f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.34f, h * 0.62f), Offset(w * 0.78f, h * 0.8f), strokeWidth = sw)
+      }
+      ModuleType.DIODE_CLIPPER -> {
+        // Anti-parallel diode pair
+        val tri1 =
+          Path().apply {
+            moveTo(w * 0.28f, h * 0.18f)
+            lineTo(w * 0.28f, h * 0.48f)
+            lineTo(w * 0.66f, h * 0.33f)
+            close()
+          }
+        drawPath(tri1, accent)
+        drawLine(accent, Offset(w * 0.68f, h * 0.18f), Offset(w * 0.68f, h * 0.48f), strokeWidth = sw)
+        val tri2 =
+          Path().apply {
+            moveTo(w * 0.72f, h * 0.52f)
+            lineTo(w * 0.72f, h * 0.82f)
+            lineTo(w * 0.34f, h * 0.67f)
+            close()
+          }
+        drawPath(tri2, accent)
+        drawLine(accent, Offset(w * 0.32f, h * 0.52f), Offset(w * 0.32f, h * 0.82f), strokeWidth = sw)
+      }
+      ModuleType.TRANSFORMER -> {
+        val leftCoil =
+          Path().apply {
+            moveTo(w * 0.28f, h * 0.15f)
+            quadraticTo(w * 0.05f, h * 0.32f, w * 0.28f, h * 0.5f)
+            quadraticTo(w * 0.05f, h * 0.68f, w * 0.28f, h * 0.85f)
+          }
+        val rightCoil =
+          Path().apply {
+            moveTo(w * 0.72f, h * 0.15f)
+            quadraticTo(w * 0.95f, h * 0.32f, w * 0.72f, h * 0.5f)
+            quadraticTo(w * 0.95f, h * 0.68f, w * 0.72f, h * 0.85f)
+          }
+        drawPath(leftCoil, accent, style = stroke)
+        drawPath(rightCoil, accent, style = stroke)
+        drawLine(accent, Offset(w * 0.45f, h * 0.15f), Offset(w * 0.45f, h * 0.85f), strokeWidth = 1.3.dp.toPx())
+        drawLine(accent, Offset(w * 0.55f, h * 0.15f), Offset(w * 0.55f, h * 0.85f), strokeWidth = 1.3.dp.toPx())
+      }
+      ModuleType.PREAMP -> {
+        // Vacuum tube envelope + filament/grid/plate
+        drawCircle(accent, radius = w * 0.44f, style = Stroke(1.3.dp.toPx()))
+        drawLine(accent, Offset(w * 0.28f, h * 0.32f), Offset(w * 0.72f, h * 0.32f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.25f, h * 0.5f), Offset(w * 0.75f, h * 0.5f), strokeWidth = 1.2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 4f)))
+        val cath = Path().apply {
+          moveTo(w * 0.32f, h * 0.74f)
+          lineTo(w * 0.5f, h * 0.58f)
+          lineTo(w * 0.68f, h * 0.74f)
+        }
+        drawPath(cath, accent, style = stroke)
+      }
+      ModuleType.SPEAKER_CAB -> {
+        drawRoundRect(accent, cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()), style = Stroke(1.4.dp.toPx()))
+        drawCircle(accent, radius = w * 0.26f, style = stroke)
+        drawCircle(accent, radius = w * 0.09f)
+      }
+      ModuleType.AMPLIFIER_MACHINE -> {
+        val amp = Path().apply {
+          moveTo(w * 0.12f, h * 0.14f)
+          lineTo(w * 0.92f, h * 0.5f)
+          lineTo(w * 0.12f, h * 0.86f)
+          close()
+        }
+        drawPath(amp, accent.copy(alpha = 0.22f))
+        drawPath(amp, accent, style = stroke)
+      }
+      ModuleType.CLASS_A_AMP -> {
+        drawCircle(accent.copy(alpha = 0.20f), radius = w * 0.44f)
+        drawCircle(accent, radius = w * 0.44f, style = Stroke(1.3.dp.toPx()))
+        val tri = Path().apply {
+          moveTo(w * 0.30f, h * 0.68f)
+          lineTo(w * 0.50f, h * 0.24f)
+          lineTo(w * 0.70f, h * 0.68f)
+        }
+        drawPath(tri, accent, style = stroke)
+        drawLine(accent, Offset(w * 0.36f, h * 0.54f), Offset(w * 0.64f, h * 0.54f), strokeWidth = sw)
+      }
+      ModuleType.CLASS_D_AMP -> {
+        val box = Path().apply {
+          moveTo(w * 0.12f, h * 0.18f)
+          lineTo(w * 0.88f, h * 0.5f)
+          lineTo(w * 0.12f, h * 0.82f)
+          close()
+        }
+        drawPath(box, accent.copy(alpha = 0.18f))
+        drawPath(box, accent, style = stroke)
+        val pwm = Path().apply {
+          moveTo(w * 0.20f, h * 0.58f)
+          lineTo(w * 0.32f, h * 0.58f)
+          lineTo(w * 0.32f, h * 0.40f)
+          lineTo(w * 0.48f, h * 0.40f)
+          lineTo(w * 0.48f, h * 0.58f)
+          lineTo(w * 0.60f, h * 0.58f)
+        }
+        drawPath(pwm, accent, style = Stroke(1.3.dp.toPx(), cap = StrokeCap.Round))
+      }
+      ModuleType.FUZZ_AMP -> {
+        val jag = Path().apply {
+          moveTo(w * 0.08f, h * 0.55f)
+          lineTo(w * 0.24f, h * 0.20f)
+          lineTo(w * 0.42f, h * 0.80f)
+          lineTo(w * 0.58f, h * 0.20f)
+          lineTo(w * 0.76f, h * 0.80f)
+          lineTo(w * 0.92f, h * 0.45f)
+        }
+        drawPath(jag, accent, style = stroke)
+      }
+      ModuleType.BRIDGE_AMP -> {
+        val t1 = Path().apply {
+          moveTo(w * 0.08f, h * 0.16f)
+          lineTo(w * 0.54f, h * 0.34f)
+          lineTo(w * 0.08f, h * 0.52f)
+          close()
+        }
+        val t2 = Path().apply {
+          moveTo(w * 0.92f, h * 0.48f)
+          lineTo(w * 0.46f, h * 0.66f)
+          lineTo(w * 0.92f, h * 0.84f)
+          close()
+        }
+        drawPath(t1, accent, style = stroke)
+        drawPath(t2, accent, style = stroke)
+      }
+      ModuleType.CUSTOM_AMP -> {
+        // SubCircuit IC package with left/right pins
+        drawRoundRect(
+          color = accent.copy(alpha = 0.20f),
+          topLeft = Offset(w * 0.22f, h * 0.14f),
+          size = Size(w * 0.56f, h * 0.72f),
+          cornerRadius = CornerRadius(2.5.dp.toPx()),
+        )
+        drawRoundRect(
+          color = accent,
+          topLeft = Offset(w * 0.22f, h * 0.14f),
+          size = Size(w * 0.56f, h * 0.72f),
+          cornerRadius = CornerRadius(2.5.dp.toPx()),
+          style = Stroke(1.4.dp.toPx()),
+        )
+        for (py in listOf(0.32f, 0.50f, 0.68f)) {
+          drawLine(accent, Offset(w * 0.06f, h * py), Offset(w * 0.22f, h * py), strokeWidth = sw)
+          drawLine(accent, Offset(w * 0.78f, h * py), Offset(w * 0.94f, h * py), strokeWidth = sw)
+        }
+        drawCircle(accent, radius = w * 0.11f, center = Offset(w * 0.50f, h * 0.50f))
+      }
+      ModuleType.PITCH_SHIFTER -> {
+        // Up & down pitch shift arrows around center note wave
+        val up = Path().apply {
+          moveTo(w * 0.28f, h * 0.18f)
+          lineTo(w * 0.14f, h * 0.36f)
+          moveTo(w * 0.28f, h * 0.18f)
+          lineTo(w * 0.42f, h * 0.36f)
+          moveTo(w * 0.28f, h * 0.18f)
+          lineTo(w * 0.28f, h * 0.82f)
+        }
+        val down = Path().apply {
+          moveTo(w * 0.72f, h * 0.82f)
+          lineTo(w * 0.58f, h * 0.64f)
+          moveTo(w * 0.72f, h * 0.82f)
+          lineTo(w * 0.86f, h * 0.64f)
+          moveTo(w * 0.72f, h * 0.82f)
+          lineTo(w * 0.72f, h * 0.18f)
+        }
+        drawPath(up, accent, style = stroke)
+        drawPath(down, accent, style = stroke)
+      }
+      ModuleType.SIGNAL_SPLITTER -> {
+        // 1-to-2 Y junction
+        drawLine(accent, Offset(w * 0.08f, h * 0.50f), Offset(w * 0.44f, h * 0.50f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.44f, h * 0.50f), Offset(w * 0.88f, h * 0.24f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.44f, h * 0.50f), Offset(w * 0.88f, h * 0.76f), strokeWidth = sw)
+        drawCircle(accent, radius = 2.4.dp.toPx(), center = Offset(w * 0.44f, h * 0.50f))
+      }
+      ModuleType.AC_GENERATOR, ModuleType.OSCILLATOR -> {
+        drawCircle(accent, radius = w * 0.44f, style = Stroke(1.3.dp.toPx()))
+        val sine =
+          Path().apply {
+            moveTo(w * 0.18f, h * 0.5f)
+            quadraticTo(w * 0.34f, h * 0.2f, w * 0.5f, h * 0.5f)
+            quadraticTo(w * 0.66f, h * 0.8f, w * 0.82f, h * 0.5f)
+          }
+        drawPath(sine, accent, style = stroke)
+      }
+      ModuleType.FILTER -> {
+        val slope = Path().apply {
+          moveTo(w * 0.08f, h * 0.36f)
+          lineTo(w * 0.52f, h * 0.36f)
+          lineTo(w * 0.64f, h * 0.22f)
+          lineTo(w * 0.9f, h * 0.82f)
+        }
+        drawPath(slope, accent, style = stroke)
+      }
+      ModuleType.BASS, ModuleType.TREBLE -> {
+        drawLine(accent, Offset(w * 0.25f, h * 0.15f), Offset(w * 0.25f, h * 0.85f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.5f, h * 0.15f), Offset(w * 0.5f, h * 0.85f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.75f, h * 0.15f), Offset(w * 0.75f, h * 0.85f), strokeWidth = sw)
+        val knobY1 = if (type == ModuleType.BASS) h * 0.28f else h * 0.68f
+        val knobY3 = if (type == ModuleType.BASS) h * 0.68f else h * 0.28f
+        drawCircle(accent, radius = 2.4.dp.toPx(), center = Offset(w * 0.25f, knobY1))
+        drawCircle(accent, radius = 2.4.dp.toPx(), center = Offset(w * 0.5f, h * 0.5f))
+        drawCircle(accent, radius = 2.4.dp.toPx(), center = Offset(w * 0.75f, knobY3))
+      }
+      ModuleType.ENVELOPE -> {
+        val adsr = Path().apply {
+          moveTo(w * 0.06f, h * 0.8f)
+          lineTo(w * 0.26f, h * 0.18f)
+          lineTo(w * 0.48f, h * 0.48f)
+          lineTo(w * 0.72f, h * 0.48f)
+          lineTo(w * 0.94f, h * 0.8f)
+        }
+        drawPath(adsr, accent, style = stroke)
+      }
+      ModuleType.LFO -> {
+        drawCircle(accent, radius = w * 0.36f, style = stroke)
+        drawCircle(accent, radius = 2.2.dp.toPx(), center = Offset(w * 0.5f, h * 0.14f))
+      }
+      ModuleType.MIXER -> {
+        drawCircle(accent, radius = w * 0.42f, style = stroke)
+        drawLine(accent, Offset(w * 0.32f, h * 0.5f), Offset(w * 0.68f, h * 0.5f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.5f, h * 0.32f), Offset(w * 0.5f, h * 0.68f), strokeWidth = sw)
+      }
+      ModuleType.DELAY -> {
+        drawCircle(accent, radius = w * 0.16f, center = Offset(w * 0.28f, h * 0.5f))
+        drawCircle(accent.copy(alpha = 0.65f), radius = w * 0.14f, center = Offset(w * 0.56f, h * 0.5f))
+        drawCircle(accent.copy(alpha = 0.35f), radius = w * 0.11f, center = Offset(w * 0.80f, h * 0.5f))
+      }
+      ModuleType.AUDIO_FILE -> {
+        drawRoundRect(accent, topLeft = Offset(w * 0.16f, h * 0.12f), size = Size(w * 0.68f, h * 0.76f), cornerRadius = CornerRadius(2.dp.toPx()), style = Stroke(1.3.dp.toPx()))
+        val note = Path().apply {
+          moveTo(w * 0.45f, h * 0.66f)
+          lineTo(w * 0.45f, h * 0.30f)
+          lineTo(w * 0.66f, h * 0.38f)
+        }
+        drawPath(note, accent, style = stroke)
+        drawCircle(accent, radius = 2.4.dp.toPx(), center = Offset(w * 0.38f, h * 0.66f))
+      }
+      ModuleType.AUDIO_IN -> {
+        // Microphone capsule
+        drawRoundRect(accent, topLeft = Offset(w * 0.34f, h * 0.14f), size = Size(w * 0.32f, h * 0.46f), cornerRadius = CornerRadius(4.dp.toPx()))
+        val stand = Path().apply {
+          moveTo(w * 0.22f, h * 0.46f)
+          quadraticTo(w * 0.5f, h * 0.78f, w * 0.78f, h * 0.46f)
+        }
+        drawPath(stand, accent, style = stroke)
+        drawLine(accent, Offset(w * 0.5f, h * 0.64f), Offset(w * 0.5f, h * 0.88f), strokeWidth = sw)
+      }
+      ModuleType.AUDIO_OUT -> {
+        // Speaker cone + sound waves
+        val cone = Path().apply {
+          moveTo(w * 0.12f, h * 0.38f)
+          lineTo(w * 0.34f, h * 0.38f)
+          lineTo(w * 0.58f, h * 0.16f)
+          lineTo(w * 0.58f, h * 0.84f)
+          lineTo(w * 0.34f, h * 0.62f)
+          lineTo(w * 0.12f, h * 0.62f)
+          close()
+        }
+        drawPath(cone, accent)
+        val arc1 = Path().apply {
+          moveTo(w * 0.72f, h * 0.30f)
+          quadraticTo(w * 0.88f, h * 0.5f, w * 0.72f, h * 0.70f)
+        }
+        drawPath(arc1, accent, style = stroke)
+      }
     }
   }
 }
@@ -679,21 +1013,21 @@ private fun DrawScope.drawAnimatedWire(
   pulsePhase: Float,
   density: Float,
   zoom: Float,
+  measure: PathMeasure,
 ) {
   val path = buildWirePath(start, end)
   val baseStroke = (2.6f * density * zoom).coerceIn(2.2f, 7.5f)
   val energy = (rmsLevel * 2.2f).coerceIn(0f, 1f)
 
-  // Soft neumorphic drop shadow under wire
   val shadowPath =
     buildWirePath(
-      start + Offset(0f, 2.5f * density),
-      end + Offset(0f, 2.5f * density),
+      start + Offset(0f, 2.2f * density),
+      end + Offset(0f, 2.2f * density),
     )
   drawPath(
     path = shadowPath,
-    color = NeuShadowDark.copy(alpha = 0.65f),
-    style = Stroke(width = baseStroke * 1.4f, cap = StrokeCap.Round),
+    color = NeuShadowDark.copy(alpha = 0.58f),
+    style = Stroke(width = baseStroke * 1.35f, cap = StrokeCap.Round),
   )
 
   if (isSelected) {
@@ -704,16 +1038,13 @@ private fun DrawScope.drawAnimatedWire(
     )
   }
 
-  // Core cable
   drawPath(
     path = path,
-    color = if (isSelected) SignalMagenta else color.copy(alpha = 0.72f + energy * 0.28f),
+    color = if (isSelected) SignalMagenta else color.copy(alpha = 0.74f + energy * 0.26f),
     style = Stroke(width = baseStroke, cap = StrokeCap.Round),
   )
 
-  // Moving signal current beads along the wire
   if (energy > 0.02f || isSelected) {
-    val measure = PathMeasure()
     measure.setPath(path, false)
     val length = measure.length
     if (length > 10f) {
@@ -769,6 +1100,7 @@ private fun findNearestWire(
 ): WireConnection? {
   var bestDist = thresholdPx
   var bestWire: WireConnection? = null
+  val measure = PathMeasure()
 
   for (w in wires) {
     val fromMod = moduleMap[w.fromModuleId] ?: continue
@@ -778,7 +1110,6 @@ private fun findNearestWire(
     val p1 = CircuitGeometry.worldDpToScreenPx(fromWorld, panX, panY, zoom, density)
     val p2 = CircuitGeometry.worldDpToScreenPx(toWorld, panX, panY, zoom, density)
     val path = buildWirePath(p1, p2)
-    val measure = PathMeasure()
     measure.setPath(path, false)
     val len = measure.length
     val steps = 16
@@ -793,24 +1124,3 @@ private fun findNearestWire(
   }
   return bestWire
 }
-
-private fun iconForModule(type: ModuleType): ImageVector =
-  when (type) {
-    ModuleType.AUDIO_IN -> Icons.Rounded.Mic
-    ModuleType.AUDIO_OUT -> Icons.Rounded.Speaker
-    ModuleType.AUDIO_FILE -> Icons.Rounded.AudioFile
-    ModuleType.OSCILLATOR -> Icons.Rounded.Waves
-    ModuleType.LFO -> Icons.Rounded.Loop
-    ModuleType.ENVELOPE -> Icons.AutoMirrored.Rounded.ShowChart
-    ModuleType.FILTER -> Icons.Rounded.Tune
-    ModuleType.BASS -> Icons.Rounded.GraphicEq
-    ModuleType.TREBLE -> Icons.Rounded.Equalizer
-    ModuleType.MIXER -> Icons.Rounded.Bolt
-    ModuleType.DELAY -> Icons.Rounded.Hearing
-    ModuleType.AC_GENERATOR,
-    ModuleType.RESISTOR,
-    ModuleType.CAPACITOR_NP,
-    ModuleType.CAPACITOR_POL,
-    ModuleType.INDUCTOR,
-    ModuleType.NPN_TRANSISTOR -> Icons.Rounded.Bolt
-  }

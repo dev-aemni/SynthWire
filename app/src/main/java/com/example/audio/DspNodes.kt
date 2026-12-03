@@ -15,44 +15,20 @@ private const val TWO_PI = (2.0 * PI).toFloat()
 internal class OscillatorDsp(private val sampleRate: Float) {
   private var phase = 0f
 
-  private fun polyBlep(t: Float, dt: Float): Float {
-    if (dt <= 0f) return 0f
-    return when {
-      t < dt -> {
-        val x = t / dt
-        x + x - x * x - 1f
-      }
-      t > 1f - dt -> {
-        val x = (t - 1f) / dt
-        x * x + x + x + 1f
-      }
-      else -> 0f
-    }
-  }
-
   fun process(params: ModuleParams, fmCv: Float): Float {
-    val modulatedFreq = (params.frequencyHz * 2f.pow(fmCv * params.cvDepth * 2f)).coerceIn(16f, 16000f)
-    val dt = modulatedFreq / sampleRate
-    phase += dt
+    val freq = (params.frequencyHz * (1f + fmCv * params.cvDepth * 0.6f)).coerceIn(18f, 16000f)
+    phase += freq / sampleRate
     if (phase >= 1f) phase -= 1f
-
-    val raw =
+    val duty = params.dutyCycle.coerceIn(0.08f, 0.92f)
+    val wave =
       when (params.waveform) {
         WaveformType.SINE -> sin(phase * TWO_PI)
-        WaveformType.SAW -> (2f * phase - 1f) - polyBlep(phase, dt)
-        WaveformType.SQUARE -> {
-          var v = (if (phase < 0.5f) 1f else -1f) + polyBlep(phase, dt)
-          var shifted = phase + 0.5f
-          if (shifted >= 1f) shifted -= 1f
-          v - polyBlep(shifted, dt)
-        }
+        WaveformType.SAW -> 2f * phase - 1f
+        WaveformType.SQUARE -> if (phase < duty) 1f else -1f
         WaveformType.TRIANGLE -> 4f * abs(phase - 0.5f) - 1f
-        WaveformType.PULSE -> {
-          val duty = params.dutyCycle.coerceIn(0.08f, 0.92f)
-          if (phase < duty) 1f else -1f
-        }
+        WaveformType.PULSE -> if (phase < 0.25f) 1f else -1f
       }
-    return raw * params.level
+    return wave * params.level
   }
 }
 
@@ -60,17 +36,17 @@ internal class AcGeneratorDsp(private val sampleRate: Float) {
   private var phase = 0f
 
   fun process(params: ModuleParams, hzCv: Float): Float {
-    val freq = (params.frequencyHz * 2f.pow(hzCv * params.cvDepth * 2f)).coerceIn(0.2f, 12000f)
+    val freq = (params.frequencyHz * (1f + hzCv * params.cvDepth * 0.65f)).coerceIn(0.2f, 16000f)
     phase += freq / sampleRate
     if (phase >= 1f) phase -= 1f
-
+    val duty = params.dutyCycle.coerceIn(0.08f, 0.92f)
     val wave =
       when (params.waveform) {
         WaveformType.SINE -> sin(phase * TWO_PI)
-        WaveformType.SQUARE -> if (phase < params.dutyCycle.coerceIn(0.1f, 0.9f)) 1f else -1f
-        WaveformType.TRIANGLE -> 4f * abs(phase - 0.5f) - 1f
         WaveformType.SAW -> 2f * phase - 1f
-        WaveformType.PULSE -> if (phase < params.dutyCycle.coerceIn(0.05f, 0.5f)) 1f else -0.25f
+        WaveformType.SQUARE -> if (phase < duty) 1f else -1f
+        WaveformType.TRIANGLE -> 4f * abs(phase - 0.5f) - 1f
+        WaveformType.PULSE -> if (phase < 0.22f) 1f else -1f
       }
     return (wave * params.level + params.dcOffset).coerceIn(-1.5f, 1.5f)
   }
@@ -80,8 +56,8 @@ internal class LfoDsp(private val sampleRate: Float) {
   private var phase = 0f
 
   fun process(params: ModuleParams): Float {
-    val freq = params.frequencyHz.coerceIn(0.05f, 30f)
-    phase += freq / sampleRate
+    val rate = params.frequencyHz.coerceIn(0.05f, 25f)
+    phase += rate / sampleRate
     if (phase >= 1f) phase -= 1f
     val wave =
       when (params.waveform) {
@@ -97,10 +73,17 @@ internal class LfoDsp(private val sampleRate: Float) {
 
 internal class ResistorDsp {
   fun process(params: ModuleParams, input: Float): Float {
-    // Voltage divider attenuation against a 4.7 kOhm nominal load impedance
     val r = params.resistanceOhms.coerceIn(10f, 100_000f)
     val load = 4700f
     return input * (load / (r + load))
+  }
+}
+
+internal class PotentiometerDsp {
+  fun process(params: ModuleParams, input: Float): Float {
+    val pos = params.potPosition.coerceIn(0f, 1f)
+    val taper = pos * pos * 1.4f
+    return input * taper
   }
 }
 
@@ -131,7 +114,6 @@ internal class CapacitorDsp(private val sampleRate: Float, private val polarized
 
     if (!polarized) return rcOut
 
-    // Electrolytic polarized oxide diode-leak behavior when reverse-biased beyond -0.35V
     val signed = if (params.capPolarityForward) rcOut else -rcOut
     val clamped =
       if (signed < -0.35f) {
@@ -154,14 +136,12 @@ internal class InductorDsp(private val sampleRate: Float) {
     val tau = lHenries / rOhms
 
     return if (params.inductorSeriesLpf) {
-      // Series choke: blocks high frequencies (LPF)
       val alpha = dt / (tau + dt)
       val y = prevY + alpha * (input - prevY)
       prevX = input
       prevY = y
       y
     } else {
-      // Shunt coil: passes high frequencies (HPF)
       val alpha = tau / (tau + dt)
       val y = alpha * (prevY + input - prevX)
       prevX = input
@@ -173,14 +153,315 @@ internal class InductorDsp(private val sampleRate: Float) {
 
 internal class NpnTransistorDsp {
   fun process(params: ModuleParams, collectorIn: Float, baseCv: Float): Float {
-    // Silicon BJT Vbe threshold ~0.5V; Base bias + CV controls collector-emitter transconductance
     val vBase = (params.baseBias + baseCv * 0.85f).coerceIn(-0.5f, 2.2f)
     val conduction = ((vBase - 0.35f) / 0.65f).coerceIn(0f, 2.2f)
     val gain = (params.transistorBeta / 100f) * params.driveGain * conduction
-    // Asymmetric Class-AB saturation characteristic of an NPN stage
     val driven = collectorIn * gain
     val biasShift = 0.14f * conduction
     return (tanh((driven + biasShift).toDouble()) - tanh(biasShift.toDouble())).toFloat()
+  }
+}
+
+internal class PreampDsp {
+  fun process(params: ModuleParams, input: Float): Float {
+    val gain = params.preampGain.coerceIn(0.5f, 12f)
+    val warmth = params.preampWarmth.coerceIn(0f, 1f) * 0.32f
+    val driven = input * gain
+    return (tanh((driven + warmth).toDouble()) - tanh(warmth.toDouble())).toFloat()
+  }
+}
+
+internal class DiodeClipperDsp {
+  fun process(params: ModuleParams, input: Float): Float {
+    val x = input * params.driveGain.coerceIn(0.5f, 8f)
+    return when (params.diodeType) {
+      DiodeType.SILICON -> (tanh((x * 1.4).toDouble()) * 0.72).toFloat()
+      DiodeType.GERMANIUM -> (tanh((x * 2.4).toDouble()) * 0.42).toFloat()
+      DiodeType.LED_ASYM -> {
+        val pos = if (x > 0f) tanh((x * 0.9).toDouble()) * 0.95 else tanh((x * 1.6).toDouble()) * 0.65
+        pos.toFloat()
+      }
+    }
+  }
+}
+
+internal class TransformerDsp(private val sampleRate: Float) {
+  private var prevX = 0f
+  private var prevY = 0f
+  private val alpha = (1f / (2f * PI.toFloat() * 26f)) / ((1f / (2f * PI.toFloat() * 26f)) + (1f / sampleRate))
+
+  fun process(params: ModuleParams, input: Float): Float {
+    val acCoupled = alpha * (prevY + input - prevX)
+    prevX = input
+    prevY = acCoupled
+    val stepped = acCoupled * params.transformerRatio.coerceIn(0.5f, 4.5f)
+    val sat = params.preampWarmth.coerceIn(0f, 1f)
+    return if (sat > 0.05f) {
+      tanh((stepped * (1f + sat * 0.8f)).toDouble()).toFloat() / (1f + sat * 0.3f)
+    } else {
+      stepped.coerceIn(-1.5f, 1.5f)
+    }
+  }
+}
+
+internal class SpeakerCabDsp(private val sampleRate: Float) {
+  private val thumpBiquad = BiquadDsp(sampleRate)
+  private val coneLpf = BiquadDsp(sampleRate)
+
+  fun process(params: ModuleParams, input: Float): Float {
+    if (thumpBiquad.shouldRefreshCoeffs()) {
+      thumpBiquad.updateLowShelf(params.cabResonanceHz.coerceIn(60f, 220f), 4.5f)
+      coneLpf.updateFilter(FilterMode.LOW_PASS, params.cabBrightness.coerceIn(1800f, 9000f), 0.9f)
+    }
+    return coneLpf.processSample(thumpBiquad.processSample(input))
+  }
+}
+
+/**
+ * Reusable dual-tap crossfading granular pitch shifter (smooth, low-latency, +/-24 semitones).
+ */
+internal class PitchShifterDsp(sampleRate: Float) {
+  private val windowSamples = (sampleRate * 0.04f).toInt().coerceIn(512, 2048)
+  private val ringSize = 4096
+  private val ring = FloatArray(ringSize)
+  private var writePos = 0
+  private var grainPhase = 0f
+
+  fun shiftSample(input: Float, totalSemitones: Float): Float {
+    ring[writePos] = input
+    val ratio = 2f.pow(totalSemitones.coerceIn(-24f, 24f) / 12f).coerceIn(0.25f, 4.0f)
+    val pitched =
+      if (abs(ratio - 1f) < 0.005f) {
+        input
+      } else {
+        grainPhase += (1f - ratio) / windowSamples
+        while (grainPhase >= 1f) grainPhase -= 1f
+        while (grainPhase < 0f) grainPhase += 1f
+
+        val phaseB = (grainPhase + 0.5f) % 1f
+        val sampleA = readInterpolated(grainPhase * windowSamples)
+        val sampleB = readInterpolated(phaseB * windowSamples)
+        val weightA = 1f - abs(2f * grainPhase - 1f)
+        val weightB = 1f - abs(2f * phaseB - 1f)
+        sampleA * weightA + sampleB * weightB
+      }
+    writePos = (writePos + 1) % ringSize
+    return pitched
+  }
+
+  fun process(params: ModuleParams, input: Float, pitchCv: Float): Float {
+    val totalSemis = params.pitchSemitones + params.pitchCents / 100f + pitchCv * 12f
+    val wet = shiftSample(input, totalSemis)
+    val mix = params.pitchMix.coerceIn(0f, 1f)
+    return input * (1f - mix) + wet * mix
+  }
+
+  private fun readInterpolated(delaySamples: Float): Float {
+    var pos = writePos - delaySamples
+    while (pos < 0f) pos += ringSize
+    while (pos >= ringSize) pos -= ringSize
+    val i0 = pos.toInt().coerceIn(0, ringSize - 1)
+    val i1 = (i0 + 1) % ringSize
+    val frac = pos - i0
+    return ring[i0] * (1f - frac) + ring[i1] * frac
+  }
+}
+
+/**
+ * 1-to-2 Signal Divider / Splitter: Buffered copy, Resistive Divider, 2-Way Crossover, or Phase Split.
+ */
+internal class SignalSplitterDsp(sampleRate: Float) {
+  private val lpf = BiquadDsp(sampleRate)
+  private val hpf = BiquadDsp(sampleRate)
+
+  data class SplitOutputs(val out1: Float, val out2: Float)
+
+  fun process(params: ModuleParams, input: Float): SplitOutputs {
+    return when (params.splitterMode) {
+      SplitterMode.PARALLEL ->
+        SplitOutputs(input * params.splitGain1, input * params.splitGain2)
+      SplitterMode.DIVIDER -> {
+        val ratio = params.splitDividerRatio.coerceIn(0.05f, 0.95f)
+        SplitOutputs(
+          out1 = input * ratio * params.splitGain1,
+          out2 = input * (1f - ratio) * params.splitGain2,
+        )
+      }
+      SplitterMode.CROSSOVER -> {
+        if (lpf.shouldRefreshCoeffs()) {
+          val f = params.splitCrossoverHz.coerceIn(60f, 6000f)
+          lpf.updateFilter(FilterMode.LOW_PASS, f, 0.707f)
+          hpf.updateFilter(FilterMode.HIGH_PASS, f, 0.707f)
+        }
+        SplitOutputs(
+          out1 = lpf.processSample(input) * params.splitGain1,
+          out2 = hpf.processSample(input) * params.splitGain2,
+        )
+      }
+      SplitterMode.PHASE_SPLIT ->
+        SplitOutputs(input * params.splitGain1, -input * params.splitGain2)
+    }
+  }
+}
+
+/**
+ * Class-A Single-Ended Triode Tube Amplifier with power-supply sag and 2-band tone stack.
+ */
+internal class ClassAAmpDsp(sampleRate: Float) {
+  private var sagEnv = 0f
+  private val bassEq = BiquadDsp(sampleRate)
+  private val trebleEq = BiquadDsp(sampleRate)
+
+  data class Outputs(val out: Float, val preOut: Float)
+
+  fun process(params: ModuleParams, input: Float, gainCv: Float): Outputs {
+    val dynGain = (params.preampGain * (1f + gainCv * 0.5f)).coerceIn(0.4f, 10f)
+    val absIn = abs(input * dynGain)
+    sagEnv = sagEnv * 0.996f + absIn * 0.004f
+    val sagAtten = 1f / (1f + sagEnv * params.classASag.coerceIn(0f, 1.5f) * 1.6f)
+    val bias = 0.24f * params.preampWarmth.coerceIn(0f, 1f)
+    val driven = input * dynGain * sagAtten
+    val tubeStage = (tanh((driven + bias).toDouble()) - tanh(bias.toDouble())).toFloat()
+
+    if (bassEq.shouldRefreshCoeffs()) {
+      bassEq.updateLowShelf(115f, params.ampBassDb)
+      trebleEq.updateHighShelf(3800f, params.ampTrebleDb)
+    }
+    val toned = trebleEq.processSample(bassEq.processSample(tubeStage))
+    val out = (toned * params.ampMasterVol).coerceIn(-1.4f, 1.4f)
+    return Outputs(out = out, preOut = tubeStage)
+  }
+}
+
+/**
+ * Class-D High-Headroom Dual-Input Digital Switching Power Amplifier with Sub Crossover.
+ */
+internal class ClassDAmpDsp(sampleRate: Float) {
+  private val bassEq = BiquadDsp(sampleRate)
+  private val trebleEq = BiquadDsp(sampleRate)
+  private val subLpf = BiquadDsp(sampleRate)
+
+  data class Outputs(val out: Float, val subOut: Float)
+
+  fun process(params: ModuleParams, inA: Float, inB: Float): Outputs {
+    val sum = inA * params.ampCh1Gain + inB * params.ampCh2Gain
+    if (bassEq.shouldRefreshCoeffs()) {
+      bassEq.updateLowShelf(95f, params.ampBassDb)
+      trebleEq.updateHighShelf(5200f, params.ampTrebleDb)
+      subLpf.updateFilter(FilterMode.LOW_PASS, 120f, 0.85f)
+    }
+    val eq = trebleEq.processSample(bassEq.processSample(sum))
+    // Clean soft limiter preserving dynamic clarity
+    val out = (tanh((eq * params.driveGain * params.ampMasterVol * 0.85f).toDouble()) * 1.12).toFloat().coerceIn(-1.35f, 1.35f)
+    val subOut = (subLpf.processSample(out) * 1.15f).coerceIn(-1.35f, 1.35f)
+    return Outputs(out = out, subOut = subOut)
+  }
+}
+
+/**
+ * High-Gain Overdrive / Fuzz Guitar Stack Amplifier with asymmetric crunch & presence bite.
+ */
+internal class FuzzAmpDsp(sampleRate: Float) {
+  private val bassEq = BiquadDsp(sampleRate)
+  private val biteEq = BiquadDsp(sampleRate)
+  private val smoothLpf = BiquadDsp(sampleRate)
+
+  fun process(params: ModuleParams, input: Float, driveCv: Float): Float {
+    val drive = (params.driveGain * (1f + driveCv * 0.6f)).coerceIn(0.8f, 12f)
+    val x = input * drive
+    val fuzz =
+      if (x >= 0f) {
+        tanh((x * 1.7).toDouble()).toFloat() * 0.92f
+      } else {
+        tanh((x * 2.6).toDouble()).toFloat() * 0.68f
+      }
+    if (bassEq.shouldRefreshCoeffs()) {
+      bassEq.updateLowShelf(130f, params.ampBassDb)
+      biteEq.updatePeaking(2600f, 1.3f, params.ampTrebleDb + params.fuzzBite * 6f)
+      smoothLpf.updateFilter(FilterMode.LOW_PASS, 5400f, 0.75f)
+    }
+    val shaped = smoothLpf.processSample(biteEq.processSample(bassEq.processSample(fuzz)))
+    return (shaped * params.ampMasterVol).coerceIn(-1.35f, 1.35f)
+  }
+}
+
+/**
+ * Differential Push-Pull Bridge Amplifier (+IN - -IN -> BTL Out & Inverted Out).
+ */
+internal class BridgeAmpDsp(sampleRate: Float) {
+  private val bassEq = BiquadDsp(sampleRate)
+  private val trebleEq = BiquadDsp(sampleRate)
+
+  data class Outputs(val btlOut: Float, val invOut: Float)
+
+  fun process(params: ModuleParams, inPos: Float, inNeg: Float): Outputs {
+    val diff = (inPos - inNeg) * params.preampGain.coerceIn(0.5f, 8f)
+    if (bassEq.shouldRefreshCoeffs()) {
+      bassEq.updateLowShelf(100f, params.ampBassDb)
+      trebleEq.updateHighShelf(4500f, params.ampTrebleDb)
+    }
+    val eq = trebleEq.processSample(bassEq.processSample(diff))
+    val btl = (tanh((eq * params.ampMasterVol).toDouble()) * 1.05).toFloat().coerceIn(-1.4f, 1.4f)
+    return Outputs(btlOut = btl, invOut = -btl)
+  }
+}
+
+/**
+ * Multi-input Amplifier Machine: Pitch + Speed + 3-Band EQ + Voicing + Main/Sub/Pre outputs.
+ */
+internal class AmplifierMachineDsp(sampleRate: Float) {
+  private val pitchShifter = PitchShifterDsp(sampleRate)
+  private val bassEq = BiquadDsp(sampleRate)
+  private val midEq = BiquadDsp(sampleRate)
+  private val trebleEq = BiquadDsp(sampleRate)
+  private val subLpf = BiquadDsp(sampleRate)
+
+  data class AmpOutputs(
+    val mainOut: Float,
+    val subOut: Float,
+    val preOut: Float,
+  )
+
+  fun process(
+    params: ModuleParams,
+    ch1In: Float,
+    ch2In: Float,
+    auxIn: Float,
+    pitchCv: Float,
+    filePlayingInChain: Boolean,
+  ): AmpOutputs {
+    val preMix =
+      ch1In * params.ampCh1Gain +
+        ch2In * params.ampCh2Gain +
+        auxIn * params.ampAuxGain
+
+    val pitchSemis = params.ampPitchSemitones + pitchCv * 12f
+    val speedPitchFactor = if (filePlayingInChain) 1f else params.ampSpeed
+    val speedSemis = (kotlin.math.ln(speedPitchFactor.coerceIn(0.4f, 2.5f).toDouble()) / kotlin.math.ln(2.0) * 12.0).toFloat()
+    val totalSemis = pitchSemis + speedSemis
+    val pitched = pitchShifter.shiftSample(preMix, totalSemis)
+
+    if (bassEq.shouldRefreshCoeffs()) {
+      val (bExtra, mExtra, tExtra) =
+        when (params.ampVoicing) {
+          AmpVoicing.STUDIO -> Triple(0f, 0f, 0f)
+          AmpVoicing.TUBE -> Triple(2f, 1.5f, -1.5f)
+          AmpVoicing.HIFI -> Triple(1.5f, -1.5f, 2.5f)
+          AmpVoicing.BASS_PRO -> Triple(5.5f, -1f, -1f)
+        }
+      bassEq.updateLowShelf(105f, params.ampBassDb + bExtra)
+      midEq.updatePeaking(1100f, 1.1f, params.ampMidDb + mExtra)
+      trebleEq.updateHighShelf(4200f, params.ampTrebleDb + tExtra)
+      subLpf.updateFilter(FilterMode.LOW_PASS, 125f, 0.85f)
+    }
+
+    val eqOut = trebleEq.processSample(midEq.processSample(bassEq.processSample(pitched)))
+    val satBias = if (params.ampVoicing == AmpVoicing.TUBE) 0.12 else 0.0
+    val driven = (tanh((eqOut * params.driveGain.coerceIn(0.3f, 5f) + satBias)) - tanh(satBias)).toFloat()
+    val mainOut = (driven * params.ampMasterVol).coerceIn(-1.4f, 1.4f)
+    val subOut = (subLpf.processSample(driven) * params.ampMasterVol * 1.15f).coerceIn(-1.4f, 1.4f)
+
+    return AmpOutputs(mainOut = mainOut, subOut = subOut, preOut = preMix)
   }
 }
 
@@ -191,14 +472,14 @@ internal class AudioFilePlayerDsp {
     readIndex = 0.0
   }
 
-  fun process(params: ModuleParams, buffer: FloatArray?): Pair<Float, Float> {
+  fun process(params: ModuleParams, buffer: FloatArray?, speedMultiplier: Float = 1f): Pair<Float, Float> {
     if (buffer == null || buffer.isEmpty() || !params.filePlaying) return 0f to 0f
     val idx = readIndex.toInt().coerceIn(0, buffer.lastIndex)
     val nextIdx = if (idx + 1 < buffer.size) idx + 1 else if (params.fileLoop) 0 else idx
     val frac = (readIndex - idx).toFloat()
     val sample = (buffer[idx] * (1f - frac) + buffer[nextIdx] * frac) * params.inputGain
 
-    readIndex += params.fileSpeed.coerceIn(0.25f, 2.5f).toDouble()
+    readIndex += (params.fileSpeed * speedMultiplier).coerceIn(0.25f, 3.0f).toDouble()
     if (readIndex >= buffer.size) {
       readIndex = if (params.fileLoop) readIndex % buffer.size else (buffer.size - 1).toDouble()
     }
@@ -286,7 +567,7 @@ internal class BiquadDsp(private val sampleRate: Float) {
   private var y1 = 0.0
   private var y2 = 0.0
 
-  private var updateCounter = 0
+  private var updateCounter = 15
 
   fun updateLowShelf(freqHz: Float, gainDb: Float) {
     val f0 = freqHz.coerceIn(25f, sampleRate * 0.42f).toDouble()
@@ -320,6 +601,20 @@ internal class BiquadDsp(private val sampleRate: Float) {
     b2 = (a * ((a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha)) / a0
     a1 = (2.0 * ((a - 1.0) - (a + 1.0) * cosW0)) / a0
     a2 = ((a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha) / a0
+  }
+
+  fun updatePeaking(freqHz: Float, q: Float, gainDb: Float) {
+    val f0 = freqHz.coerceIn(100f, sampleRate * 0.43f).toDouble()
+    val a = 10.0.pow(gainDb.coerceIn(-16f, 16f).toDouble() / 40.0)
+    val w0 = 2.0 * PI * f0 / sampleRate
+    val cosW0 = cos(w0)
+    val alpha = sin(w0) / (2.0 * q.coerceIn(0.4f, 6f))
+    val a0 = 1.0 + alpha / a
+    b0 = (1.0 + alpha * a) / a0
+    b1 = (-2.0 * cosW0) / a0
+    b2 = (1.0 - alpha * a) / a0
+    a1 = (-2.0 * cosW0) / a0
+    a2 = (1.0 - alpha / a) / a0
   }
 
   fun updateFilter(mode: FilterMode, cutoffHz: Float, q: Float) {
@@ -401,13 +696,18 @@ internal class AudioInputDsp(private val sampleRate: Float) {
     filePlayer.reset()
   }
 
-  fun process(params: ModuleParams, micSample: Float, fileBuffer: FloatArray?): Pair<Float, Float> {
+  fun process(
+    params: ModuleParams,
+    micSample: Float,
+    fileBuffer: FloatArray?,
+    speedMultiplier: Float = 1f,
+  ): Pair<Float, Float> {
     val signalAndGate =
       when (params.inputSource) {
         InputSourceMode.MICROPHONE -> micSample to (if (abs(micSample) > 0.08f) 1f else 0f)
-        InputSourceMode.AUDIO_FILE -> return filePlayer.process(params, fileBuffer)
+        InputSourceMode.AUDIO_FILE -> return filePlayer.process(params, fileBuffer, speedMultiplier)
         InputSourceMode.PLUCK -> {
-          val periodSamples = (sampleRate * 0.75f).toInt()
+          val periodSamples = (sampleRate * 0.75f / speedMultiplier.coerceIn(0.4f, 2.5f)).toInt().coerceAtLeast(200)
           pluckCounter = (pluckCounter + 1) % periodSamples
           val t = pluckCounter / sampleRate
           val env = exp(-t * 9.5f)
