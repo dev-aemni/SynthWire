@@ -783,4 +783,237 @@ class AudioCircuitDspTest {
     assertFalse(vm.uiState.value.modules.first { it.id == inId }.params.filePlaying)
     assertFalse(vm.uiState.value.audioPlaying)
   }
+
+  @Test
+  fun stereoDividerIsolatesLeftAndRightEarbudsAndSupportsDualSongs() {
+    val sr = 44100
+    val engine = AudioCircuitEngine()
+
+    // Case 1: Song -> Stereo Divider (L=200%, R=0%) Mix Out -> Audio Out (in) => Strictly Left Ear Only
+    val srcMod =
+      SynthModule(
+        id = "osc_s",
+        type = ModuleType.OSCILLATOR,
+        x = 0f,
+        y = 0f,
+        params = ModuleParams(waveform = WaveformType.SINE, frequencyHz = 440f, level = 0.45f),
+      )
+    val divMod =
+      SynthModule(
+        id = "div_s",
+        type = ModuleType.STEREO_DIVIDER,
+        x = 150f,
+        y = 0f,
+        params = ModuleParams(stereoLeftGain = 2.0f, stereoRightGain = 0.0f, stereoMixBalance = 0.5f),
+      )
+    val outMod =
+      SynthModule(
+        id = "out_s",
+        type = ModuleType.AUDIO_OUT,
+        x = 320f,
+        y = 0f,
+        params = ModuleParams(masterGain = 1.0f, reverbMix = 0f),
+      )
+    val wiresMixLeftOnly =
+      listOf(
+        WireConnection("w1", "osc_s", "out", "div_s", "in"),
+        WireConnection("w2", "div_s", "mix_out", "out_s", "in"),
+      )
+    val (leftOnlyL, leftOnlyR) = engine.renderOfflineStereoWavSamples(listOf(srcMod, divMod, outMod), wiresMixLeftOnly, durationSec = 1.0f)
+    val maxL = leftOnlyL.maxOf { abs(it) }
+    val maxR = leftOnlyR.maxOf { abs(it) }
+    assertTrue("Left ear must carry strong audio when L=200%", maxL > 0.4f)
+    assertEquals("Right ear must be silent when R=0%", 0f, maxR, 0.0001f)
+
+    // Case 2: Dual independent sources routed to AudioOut Left L (in_l) and Right R (in_r)
+    val songLeft =
+      SynthModule(
+        id = "song_l",
+        type = ModuleType.OSCILLATOR,
+        x = 0f,
+        y = 0f,
+        params = ModuleParams(waveform = WaveformType.SINE, frequencyHz = 220f, level = 0.6f),
+      )
+    val songRight =
+      SynthModule(
+        id = "song_r",
+        type = ModuleType.OSCILLATOR,
+        x = 0f,
+        y = 140f,
+        params = ModuleParams(waveform = WaveformType.SINE, frequencyHz = 660f, level = 0.2f),
+      )
+    val wiresDualSongs =
+      listOf(
+        WireConnection("wl", "song_l", "out", "out_s", "in_l"),
+        WireConnection("wr", "song_r", "out", "out_s", "in_r"),
+      )
+    val (dualL, dualR) = engine.renderOfflineStereoWavSamples(listOf(songLeft, songRight, outMod), wiresDualSongs, durationSec = 1.0f)
+    val peakDualL = dualL.maxOf { abs(it) }
+    val peakDualR = dualR.maxOf { abs(it) }
+    assertTrue("Left ear carries loud Song L", peakDualL > 0.4f)
+    assertTrue("Right ear carries quieter Song R independently", peakDualR in 0.1f..0.25f)
+
+    // Verify Stereo RIFF WAV encoding header & sample length (2 channels, 16-bit)
+    val wavBytes = AudioExporter.encodePcm16StereoWav(dualL, dualR, sr)
+    assertEquals(44 + sr * 4, wavBytes.size)
+    assertEquals("RIFF", String(wavBytes.copyOfRange(0, 4), Charsets.US_ASCII))
+    assertEquals("WAVE", String(wavBytes.copyOfRange(8, 12), Charsets.US_ASCII))
+    assertEquals(2, wavBytes[22].toInt())
+  }
+
+  @Test
+  fun smootherVocalIsolatorSuppressesBackgroundAndPassesUnchangedAtZero() {
+    val sr = 44100f
+    val bypassSmoother = SmootherDsp(sr)
+    val offParams = ModuleParams(smootherStrength = 0f)
+    for (i in 0 until 200) {
+      val s = kotlin.math.sin(2.0 * kotlin.math.PI * 1000.0 * i / sr).toFloat() * 0.5f
+      assertEquals("Smoother at 0% strength must pass 0% changed", s, bypassSmoother.process(offParams, s), 1e-6f)
+    }
+
+    val activeSmoother = SmootherDsp(sr)
+    val activeParams = ModuleParams(smootherStrength = 1.0f, smootherVocalFocus = 0.85f, smootherGate = 0.80f)
+    var vocalRms = 0.0
+    var bgRms = 0.0
+    val evalN = 4000
+    // Feed steady 70 Hz sub bass + 8 kHz hi-hat hiss (non-vocal background)
+    for (i in 0 until 6000) {
+      val bg =
+        (kotlin.math.sin(2.0 * kotlin.math.PI * 70.0 * i / sr) * 0.45 +
+          kotlin.math.sin(2.0 * kotlin.math.PI * 8000.0 * i / sr) * 0.35).toFloat()
+      val y = activeSmoother.process(activeParams, bg)
+      assertTrue(y.isFinite())
+      if (i >= 2000) {
+        bgRms += y * y
+      }
+    }
+    // Now feed 1 kHz human vocal formant tone
+    val vocalTester = SmootherDsp(sr)
+    for (i in 0 until 6000) {
+      val voc = kotlin.math.sin(2.0 * kotlin.math.PI * 1050.0 * i / sr).toFloat() * 0.5f
+      val y = vocalTester.process(activeParams, voc)
+      assertTrue(y.isFinite())
+      if (i >= 2000) {
+        vocalRms += y * y
+      }
+    }
+    val bgLevel = kotlin.math.sqrt(bgRms / evalN)
+    val vocLevel = kotlin.math.sqrt(vocalRms / evalN)
+    assertTrue("Smoother must preserve vocal band clearly ($vocLevel) while suppressing non-vocal background ($bgLevel)", vocLevel > bgLevel * 4.0)
+  }
+
+  @Test
+  fun zeroStateAmplifiersAndEffectsPassAudioUnmodified() {
+    val sr = 44100f
+    val amp = AmplifierMachineDsp(sr)
+    val classA = ClassAAmpDsp(sr)
+    val classD = ClassDAmpDsp(sr)
+    val bridge = BridgeAmpDsp(sr)
+    val geq = GraphicEqDsp(sr)
+    val delay = DelayDsp(sr)
+    val exciter = HarmonicExciterDsp(sr)
+    val shimmer = ShimmerVerbDsp(sr)
+    val monitor = StudioMonitorDsp(sr)
+    val preamp = PreampDsp()
+
+    val zeroAmp =
+      ModuleParams(
+        ampVoicing = AmpVoicing.STUDIO,
+        ampPitchSemitones = 0f,
+        ampSpeed = 1f,
+        ampBassDb = 0f,
+        ampMidDb = 0f,
+        ampTrebleDb = 0f,
+        driveGain = 1f,
+        ampCh1Gain = 1f,
+        ampCh2Gain = 1f,
+        ampAuxGain = 1f,
+        ampMasterVol = 1f,
+        reverbMix = 0f,
+      )
+    val zeroClassA =
+      ModuleParams(
+        preampGain = 1f,
+        preampWarmth = 0f,
+        classASag = 0f,
+        ampBassDb = 0f,
+        ampTrebleDb = 0f,
+        ampMasterVol = 1f,
+      )
+    val zeroClassD =
+      ModuleParams(
+        ampCh1Gain = 1f,
+        ampCh2Gain = 1f,
+        driveGain = 1f,
+        ampBassDb = 0f,
+        ampTrebleDb = 0f,
+        ampMasterVol = 1f,
+      )
+    val zeroBridge = ModuleParams(preampGain = 1f, ampBassDb = 0f, ampTrebleDb = 0f, ampMasterVol = 1f)
+    val zeroGeq = ModuleParams(geq60Db = 0f, geq250Db = 0f, geq1kDb = 0f, geq4kDb = 0f, geq12kDb = 0f)
+    val zeroDelay = ModuleParams(delayMix = 0f)
+    val zeroExciter = ModuleParams(exciterAir = 0f, exciterSub = 0f)
+    val zeroShimmer = ModuleParams(shimmerMix = 0f)
+    val zeroMonitor = ModuleParams(monitorTweeterDb = 0f, monitorSubDb = 0f)
+    val zeroPreamp = ModuleParams(preampGain = 1f, preampWarmth = 0f)
+
+    for (i in 0 until 256) {
+      val s = kotlin.math.sin(2.0 * kotlin.math.PI * 440.0 * i / sr).toFloat() * 0.42f
+      amp.processFast(zeroAmp, s, 0f, 0f, 0f, false)
+      assertEquals("Amp Machine 0-state must be unmodified", s, amp.outMain, 1e-6f)
+      assertEquals("Class-A 0-state must be unmodified", s, classA.process(zeroClassA, s, 0f).out, 1e-6f)
+      assertEquals("Class-D 0-state must be unmodified", s, classD.process(zeroClassD, s, 0f).out, 1e-6f)
+      bridge.processFast(zeroBridge, s, 0f)
+      assertEquals("Bridge Amp 0-state must be unmodified", s, bridge.outBtl, 1e-6f)
+      assertEquals("Graphic EQ 0-state must be unmodified", s, geq.process(zeroGeq, s), 1e-6f)
+      assertEquals("Delay 0% mix must be unmodified", s, delay.process(zeroDelay, s), 1e-6f)
+      assertEquals("Exciter 0% must be unmodified", s, exciter.process(zeroExciter, s), 1e-6f)
+      assertEquals("Shimmer 0% mix must be unmodified", s, shimmer.process(zeroShimmer, s), 1e-6f)
+      assertEquals("Studio Monitor 0 dB must be unmodified", s, monitor.process(zeroMonitor, s), 1e-6f)
+      assertEquals("Preamp 1x/0% warmth must be unmodified", s, preamp.process(zeroPreamp, s), 1e-6f)
+    }
+
+    // Also verify Ribbon Tweeter stays finite and passes high frequencies cleanly
+    val ribbon = TweeterRibbonDsp(sr)
+    var hfEnergy = 0f
+    for (i in 0 until 1000) {
+      val hf = kotlin.math.sin(2.0 * kotlin.math.PI * 6000.0 * i / sr).toFloat() * 0.4f
+      val out = ribbon.process(ModuleParams(cabResonanceHz = 2800f, monitorTweeterDb = 3f), hf)
+      assertTrue(out.isFinite())
+      hfEnergy += abs(out)
+    }
+    assertTrue("Ribbon tweeter passes HF energy cleanly", hfEnergy > 150f)
+  }
+
+  @Test
+  fun duplicateModuleClonesParamsPositionAndSupportsUndoRedo() {
+    val vm = CircuitViewModel()
+    vm.addModule(ModuleType.SMOOTHER)
+    val smootherId = vm.uiState.value.selectedModuleId!!
+    vm.updateModuleParams(smootherId) { it.copy(smootherStrength = 0.88f, smootherVocalFocus = 0.91f) }
+    val initialCount = vm.uiState.value.modules.size
+
+    vm.duplicateModule(smootherId)
+    val afterDup = vm.uiState.value
+    assertEquals(initialCount + 1, afterDup.modules.size)
+    val dupId = afterDup.selectedModuleId!!
+    assertTrue(smootherId != dupId)
+    val orig = afterDup.modules.first { it.id == smootherId }
+    val copy = afterDup.modules.first { it.id == dupId }
+    assertEquals(ModuleType.SMOOTHER, copy.type)
+    assertEquals(orig.x + 42f, copy.x, 0.01f)
+    assertEquals(orig.y + 42f, copy.y, 0.01f)
+    assertEquals(0.88f, copy.params.smootherStrength, 0.001f)
+    assertEquals(0.91f, copy.params.smootherVocalFocus, 0.001f)
+
+    // Singleton AUDIO_OUT cannot be duplicated
+    val outId = afterDup.modules.first { it.type == ModuleType.AUDIO_OUT }.id
+    vm.duplicateModule(outId)
+    assertEquals(initialCount + 1, vm.uiState.value.modules.size)
+
+    // Undo removes the duplicated module cleanly
+    vm.undo()
+    assertEquals(initialCount, vm.uiState.value.modules.size)
+    assertFalse(vm.uiState.value.modules.any { it.id == dupId })
+  }
 }

@@ -53,6 +53,8 @@ internal class CompiledGraph(
   val totalPortSlots: Int,
   val totalInputSlots: Int,
   val portLookup: Map<String, Int>,
+  val slotIsLeftOnly: BooleanArray = BooleanArray(totalPortSlots),
+  val slotIsRightOnly: BooleanArray = BooleanArray(totalPortSlots),
 )
 
 /**
@@ -99,11 +101,18 @@ internal class DspGraphRunner(
   private val graphicEqs = ConcurrentHashMap<String, GraphicEqDsp>()
   private val limiters = ConcurrentHashMap<String, LimiterDsp>()
   private val tremolos = ConcurrentHashMap<String, TremoloDsp>()
+  private val stereoDividers = ConcurrentHashMap<String, StereoDividerDsp>()
+  private val smoothers = ConcurrentHashMap<String, SmootherDsp>()
+  private val harmonicExciters = ConcurrentHashMap<String, HarmonicExciterDsp>()
+  private val shimmerVerbs = ConcurrentHashMap<String, ShimmerVerbDsp>()
+  private val studioMonitors = ConcurrentHashMap<String, StudioMonitorDsp>()
+  private val ribbonTweeters = ConcurrentHashMap<String, TweeterRibbonDsp>()
   private val filePlayers = ConcurrentHashMap<String, AudioFilePlayerDsp>()
   private val filters = ConcurrentHashMap<String, BiquadDsp>()
   private val delays = ConcurrentHashMap<String, DelayDsp>()
   private val reverbs = ConcurrentHashMap<String, ReverbDsp>()
   private val outReverbs = ConcurrentHashMap<String, ReverbDsp>()
+  private val outReverbsR = ConcurrentHashMap<String, ReverbDsp>()
   private val volumeControls = ConcurrentHashMap<String, VolumeControlDsp>()
   private val audioInputs = ConcurrentHashMap<String, AudioInputDsp>()
 
@@ -111,11 +120,14 @@ internal class DspGraphRunner(
   private var boundDsps: Array<Any?> = emptyArray()
   var slotValues = FloatArray(64)
     private set
+  var slotValuesR = FloatArray(64)
+    private set
 
   private var tempSubInputs = FloatArray(4)
 
   fun clearSlotValues() {
     slotValues.fill(0f)
+    slotValuesR.fill(0f)
   }
 
   fun retainActiveIds(activeIds: Set<String>) {
@@ -153,6 +165,7 @@ internal class DspGraphRunner(
     delays.keys.retainAll(activeIds)
     reverbs.keys.retainAll(activeIds)
     outReverbs.keys.retainAll(activeIds)
+    outReverbsR.keys.retainAll(activeIds)
     volumeControls.keys.retainAll(activeIds)
     bitcrushers.keys.retainAll(activeIds)
     noiseGates.keys.retainAll(activeIds)
@@ -161,6 +174,12 @@ internal class DspGraphRunner(
     graphicEqs.keys.retainAll(activeIds)
     limiters.keys.retainAll(activeIds)
     tremolos.keys.retainAll(activeIds)
+    stereoDividers.keys.retainAll(activeIds)
+    smoothers.keys.retainAll(activeIds)
+    harmonicExciters.keys.retainAll(activeIds)
+    shimmerVerbs.keys.retainAll(activeIds)
+    studioMonitors.keys.retainAll(activeIds)
+    ribbonTweeters.keys.retainAll(activeIds)
     audioInputs.keys.retainAll(activeIds)
   }
 
@@ -211,6 +230,11 @@ internal class DspGraphRunner(
           if (result == null) result = HashMap(4)
           result[n.moduleId] = red.coerceIn(0f, 1f)
         }
+        ModuleType.SMOOTHER -> {
+          val sup = smoothers[n.moduleId]?.suppressionNorm ?: 0f
+          if (result == null) result = HashMap(4)
+          result[n.moduleId] = sup.coerceIn(0f, 1f)
+        }
         else -> Unit
       }
     }
@@ -221,9 +245,12 @@ internal class DspGraphRunner(
     if (boundGraph === graph) return
     boundGraph = graph
     if (slotValues.size < graph.totalPortSlots) {
-      slotValues = FloatArray(graph.totalPortSlots.coerceAtLeast(16))
+      val sz = graph.totalPortSlots.coerceAtLeast(16)
+      slotValues = FloatArray(sz)
+      slotValuesR = FloatArray(sz)
     } else {
       slotValues.fill(0f)
+      slotValuesR.fill(0f)
     }
     val nodes = graph.nodes
     val dsps = arrayOfNulls<Any?>(nodes.size)
@@ -277,13 +304,24 @@ internal class DspGraphRunner(
           ModuleType.GRAPHIC_EQ -> graphicEqs.getOrPut(n.moduleId) { GraphicEqDsp(sampleRate) }
           ModuleType.LIMITER -> limiters.getOrPut(n.moduleId) { LimiterDsp(sampleRate) }
           ModuleType.TREMOLO -> tremolos.getOrPut(n.moduleId) { TremoloDsp(sampleRate) }
-          ModuleType.AUDIO_OUT -> outReverbs.getOrPut(n.moduleId) { ReverbDsp(sampleRate) }
+          ModuleType.STEREO_DIVIDER -> stereoDividers.getOrPut(n.moduleId) { StereoDividerDsp() }
+          ModuleType.SMOOTHER -> smoothers.getOrPut(n.moduleId) { SmootherDsp(sampleRate) }
+          ModuleType.HARMONIC_EXCITER -> harmonicExciters.getOrPut(n.moduleId) { HarmonicExciterDsp(sampleRate) }
+          ModuleType.SHIMMER_VERB -> shimmerVerbs.getOrPut(n.moduleId) { ShimmerVerbDsp(sampleRate) }
+          ModuleType.STUDIO_MONITOR -> studioMonitors.getOrPut(n.moduleId) { StudioMonitorDsp(sampleRate) }
+          ModuleType.TWEETER_RIBBON -> ribbonTweeters.getOrPut(n.moduleId) { TweeterRibbonDsp(sampleRate) }
+          ModuleType.AUDIO_OUT -> {
+            outReverbsR.getOrPut(n.moduleId) { ReverbDsp(sampleRate) }
+            outReverbs.getOrPut(n.moduleId) { ReverbDsp(sampleRate) }
+          }
         }
     }
     boundDsps = dsps
   }
 
   @JvmField var lastMasterOutSample = 0f
+  @JvmField var lastMasterOutL = 0f
+  @JvmField var lastMasterOutR = 0f
   @JvmField var lastOutConnected = false
 
   fun evaluateSampleZeroAlloc(
@@ -303,7 +341,11 @@ internal class DspGraphRunner(
     val nodes = graph.nodes
     val dsps = boundDsps
     val slots = slotValues
-    var masterOutSample = 0f
+    val slotsR = slotValuesR
+    val isLeftOnly = graph.slotIsLeftOnly
+    val isRightOnly = graph.slotIsRightOnly
+    var masterOutL = 0f
+    var masterOutR = 0f
     var outConnected = false
 
     for (i in nodes.indices) {
@@ -321,15 +363,64 @@ internal class DspGraphRunner(
         if (srcs.isNotEmpty()) {
           val wires = inWires[portIdx]
           for (k in srcs.indices) {
-            val v = slots[srcs[k]]
+            val sIdx = srcs[k]
+            val v = if (isRightOnly[sIdx]) slotsR[sIdx] else slots[sIdx]
             sum += v
             if (wireEnergy != null) {
               val wIdx = wires[k]
-              wireEnergy[wIdx] += v * v
+              val vr = slotsR[sIdx]
+              wireEnergy[wIdx] += maxOf(v * v, vr * vr)
             }
           }
         }
         return sum
+      }
+
+      fun sumPortR(portIdx: Int): Float {
+        var sum = if (injectedInputs != null) injectedInputs[injBase + portIdx] else 0f
+        val srcs = inSrc[portIdx]
+        if (srcs.isNotEmpty()) {
+          for (k in srcs.indices) {
+            val sIdx = srcs[k]
+            val v = if (isLeftOnly[sIdx]) slots[sIdx] else slotsR[sIdx]
+            sum += v
+          }
+        }
+        return sum
+      }
+
+      fun sumPortStereoL(portIdx: Int): Float {
+        var sum = if (injectedInputs != null) injectedInputs[injBase + portIdx] else 0f
+        val srcs = inSrc[portIdx]
+        if (srcs.isNotEmpty()) {
+          val wires = inWires[portIdx]
+          for (k in srcs.indices) {
+            val sIdx = srcs[k]
+            val vl = slots[sIdx]
+            sum += vl
+            if (wireEnergy != null) {
+              val vr = slotsR[sIdx]
+              wireEnergy[wires[k]] += maxOf(vl * vl, vr * vr)
+            }
+          }
+        }
+        return sum
+      }
+
+      fun sumPortStereoR(portIdx: Int): Float {
+        var sum = if (injectedInputs != null) injectedInputs[injBase + portIdx] else 0f
+        val srcs = inSrc[portIdx]
+        if (srcs.isNotEmpty()) {
+          for (k in srcs.indices) {
+            sum += slotsR[srcs[k]]
+          }
+        }
+        return sum
+      }
+
+      fun writeMono(slotIdx: Int, v: Float) {
+        slots[slotIdx] = v
+        slotsR[slotIdx] = v
       }
 
       fun hasPortSignal(portIdx: Int): Boolean {
@@ -342,15 +433,15 @@ internal class DspGraphRunner(
         ModuleType.AUDIO_IN -> {
           val d = dsp as AudioInputDsp
           d.processFast(params, micSample, nodeAudioBuffers[i], ampSpeedMult)
-          slots[outSlots[0]] = d.outAudio
-          slots[outSlots[1]] = d.outGate
+          writeMono(outSlots[0], d.outAudio)
+          writeMono(outSlots[1], d.outGate)
           nodeEnergySample = d.outAudio
         }
         ModuleType.AUDIO_FILE -> {
           val d = dsp as AudioFilePlayerDsp
           d.processFast(params, nodeAudioBuffers[i], ampSpeedMult)
-          slots[outSlots[0]] = d.outAudio
-          slots[outSlots[1]] = d.outGate
+          writeMono(outSlots[0], d.outAudio)
+          writeMono(outSlots[1], d.outGate)
           nodeEnergySample = d.outAudio
         }
         ModuleType.KICK_DRUM -> {
@@ -358,8 +449,8 @@ internal class DspGraphRunner(
           val trigCv = sumPort(0)
           val pulse = if (hasPendingPulses) (pendingPulses.remove(n.moduleId) == true) else false
           d.processFast(params, trigCv, pulse)
-          slots[outSlots[0]] = d.outAudio
-          slots[outSlots[1]] = d.outGate
+          writeMono(outSlots[0], d.outAudio)
+          writeMono(outSlots[1], d.outGate)
           nodeEnergySample = d.outAudio
         }
         ModuleType.AMPLIFIER_MACHINE -> {
@@ -369,49 +460,49 @@ internal class DspGraphRunner(
           val aux = sumPort(2)
           val pitchCv = sumPort(3)
           d.processFast(params, ch1, ch2, aux, pitchCv, hasLoadedFile)
-          slots[outSlots[0]] = d.outMain
-          slots[outSlots[1]] = d.outSub
-          slots[outSlots[2]] = d.outPre
+          writeMono(outSlots[0], d.outMain)
+          writeMono(outSlots[1], d.outSub)
+          writeMono(outSlots[2], d.outPre)
           nodeEnergySample = d.outMain
         }
         ModuleType.CLASS_A_AMP -> {
           val d = dsp as ClassAAmpDsp
           d.processFast(params, sumPort(0), sumPort(1))
-          slots[outSlots[0]] = d.outMain
-          slots[outSlots[1]] = d.outPre
+          writeMono(outSlots[0], d.outMain)
+          writeMono(outSlots[1], d.outPre)
           nodeEnergySample = d.outMain
         }
         ModuleType.CLASS_D_AMP -> {
           val d = dsp as ClassDAmpDsp
           d.processFast(params, sumPort(0), sumPort(1))
-          slots[outSlots[0]] = d.outMain
-          slots[outSlots[1]] = d.outSub
+          writeMono(outSlots[0], d.outMain)
+          writeMono(outSlots[1], d.outSub)
           nodeEnergySample = d.outMain
         }
         ModuleType.FUZZ_AMP -> {
           val d = dsp as FuzzAmpDsp
           val out = d.process(params, sumPort(0), sumPort(1))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.BRIDGE_AMP -> {
           val d = dsp as BridgeAmpDsp
           d.processFast(params, sumPort(0), sumPort(1))
-          slots[outSlots[0]] = d.outBtl
-          slots[outSlots[1]] = d.outInv
+          writeMono(outSlots[0], d.outBtl)
+          writeMono(outSlots[1], d.outInv)
           nodeEnergySample = d.outBtl
         }
         ModuleType.OPAMP -> {
           val d = dsp as OpAmpDsp
           val out = d.process(params, sumPort(0), sumPort(1))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.CUSTOM_AMP -> {
           val def = params.customAmpDef
           if (def == null || depth >= 3) {
             val out = (sumPort(0) * params.ampMasterVol).coerceIn(-1.4f, 1.4f)
-            if (outSlots.isNotEmpty()) slots[outSlots[0]] = out
+            if (outSlots.isNotEmpty()) writeMono(outSlots[0], out)
             nodeEnergySample = out
           } else {
             val subDsp = dsp as SubCircuitDsp
@@ -425,7 +516,7 @@ internal class DspGraphRunner(
             val outCount = minOf(def.outputCount.coerceIn(1, 3), outSlots.size)
             for (idx in 0 until outCount) {
               val outVal = subDsp.outChannels[idx]
-              slots[outSlots[idx]] = outVal
+              writeMono(outSlots[idx], outVal)
               val av = abs(outVal)
               if (av > energyMax) energyMax = av
             }
@@ -435,50 +526,53 @@ internal class DspGraphRunner(
         ModuleType.PITCH_SHIFTER -> {
           val d = dsp as PitchShifterDsp
           val out = d.process(params, sumPort(0), sumPort(1))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.WOOFER -> {
           val d = dsp as WooferDsp
           val out = d.process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.SUBWOOFER -> {
           val d = dsp as SubwooferDsp
           val out = d.process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.VISUALIZER -> {
-          val audIn = sumPort(0)
-          slots[outSlots[0]] = audIn
-          slots[outSlots[1]] = if (abs(audIn) * params.visualizerSensitivity > 0.35f) 1f else 0f
-          nodeEnergySample = audIn
+          val audL = sumPortStereoL(0)
+          val audR = sumPortStereoR(0)
+          slots[outSlots[0]] = audL
+          slotsR[outSlots[0]] = audR
+          val peakSig = maxOf(abs(audL), abs(audR))
+          writeMono(outSlots[1], if (peakSig * params.visualizerSensitivity > 0.35f) 1f else 0f)
+          nodeEnergySample = peakSig
         }
         ModuleType.SIGNAL_SPLITTER -> {
           val d = dsp as SignalSplitterDsp
           d.processFast(params, sumPort(0))
-          slots[outSlots[0]] = d.out1
-          slots[outSlots[1]] = d.out2
+          writeMono(outSlots[0], d.out1)
+          writeMono(outSlots[1], d.out2)
           nodeEnergySample = maxOf(abs(d.out1), abs(d.out2))
         }
         ModuleType.AC_GENERATOR -> {
           val d = dsp as AcGeneratorDsp
           val out = d.process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.OSCILLATOR -> {
           val d = dsp as OscillatorDsp
           val out = d.process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.LFO -> {
           val d = dsp as LfoDsp
           val out = d.process(params)
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.ENVELOPE -> {
@@ -488,68 +582,71 @@ internal class DspGraphRunner(
           val gateCv = sumPort(1)
           val pulse = if (hasPendingPulses) (pendingPulses.remove(n.moduleId) == true) else false
           d.processFast(params, audIn, hasAud, gateCv, pulse)
-          slots[outSlots[0]] = d.outAudio
-          slots[outSlots[1]] = d.outEnv
+          writeMono(outSlots[0], d.outAudio)
+          writeMono(outSlots[1], d.outEnv)
           nodeEnergySample = if (hasAud) d.outAudio else d.outEnv
         }
         ModuleType.PREAMP -> {
           val out = (dsp as PreampDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.POTENTIOMETER -> {
           val out = (dsp as PotentiometerDsp).process(params, sumPort(0), sumPort(1))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.RESISTOR -> {
           val out = (dsp as ResistorDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.CAPACITOR_NP, ModuleType.CAPACITOR_POL -> {
           val out = (dsp as CapacitorDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.INDUCTOR -> {
           val out = (dsp as InductorDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.NPN_TRANSISTOR -> {
           val out = (dsp as NpnTransistorDsp).process(params, sumPort(0), sumPort(1))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.DIODE_CLIPPER -> {
           val out = (dsp as DiodeClipperDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.ZENER_DIODE -> {
           val out = (dsp as ZenerDiodeDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.LED_DIODE -> {
           val out = (dsp as LedDiodeDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.SWITCH_SPDT -> {
-          val out = (dsp as SwitchSpdtDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
-          nodeEnergySample = out
+          val sw = dsp as SwitchSpdtDsp
+          val outL = sw.process(params, sumPortStereoL(0))
+          val outR = sw.process(params, sumPortStereoR(0))
+          slots[outSlots[0]] = outL
+          slotsR[outSlots[0]] = outR
+          nodeEnergySample = maxOf(abs(outL), abs(outR))
         }
         ModuleType.TRANSFORMER -> {
           val out = (dsp as TransformerDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.SPEAKER_CAB -> {
           val out = (dsp as SpeakerCabDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.FILTER -> {
@@ -560,7 +657,7 @@ internal class DspGraphRunner(
             d.updateFilter(params.filterMode, safeLogCutoff(params.cutoffHz, cutCv, params.cvDepth), params.resonance)
           }
           val out = d.processSample(audIn)
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.BASS -> {
@@ -569,8 +666,8 @@ internal class DspGraphRunner(
           if (d.shouldRefreshCoeffs()) {
             d.updateLowShelf(params.eqFreqHz, params.eqGainDb)
           }
-          val out = d.processSample(audIn)
-          slots[outSlots[0]] = out
+          val out = if (abs(params.eqGainDb) < 0.05f) audIn else d.processSample(audIn)
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.TREBLE -> {
@@ -579,15 +676,17 @@ internal class DspGraphRunner(
           if (d.shouldRefreshCoeffs()) {
             d.updateHighShelf(params.eqFreqHz, params.eqGainDb)
           }
-          val out = d.processSample(audIn)
-          slots[outSlots[0]] = out
+          val out = if (abs(params.eqGainDb) < 0.05f) audIn else d.processSample(audIn)
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.MIXER -> {
           val channels = params.mixerChannels.coerceIn(2, 6)
-          var mixSum = 0f
+          var mixSumL = 0f
+          var mixSumR = 0f
           for (ch in 0 until channels) {
-            val sig = if (ch < n.inputPortCount) sumPort(ch) else 0f
+            val sigL = if (ch < n.inputPortCount) sumPortStereoL(ch) else 0f
+            val sigR = if (ch < n.inputPortCount) sumPortStereoR(ch) else 0f
             val gain =
               if (ch < params.mixerGains.size) params.mixerGains[ch]
               else when (ch) {
@@ -595,79 +694,133 @@ internal class DspGraphRunner(
                 1 -> params.gainB
                 else -> 0.75f
               }
-            mixSum += sig * gain
+            mixSumL += sigL * gain
+            mixSumR += sigR * gain
           }
-          val out = mixSum * params.ampMasterVol.coerceIn(0f, 1.5f)
-          slots[outSlots[0]] = out
-          nodeEnergySample = out
+          val mGain = params.ampMasterVol.coerceIn(0f, 1.5f)
+          val outL = mixSumL * mGain
+          val outR = mixSumR * mGain
+          slots[outSlots[0]] = outL
+          slotsR[outSlots[0]] = outR
+          nodeEnergySample = maxOf(abs(outL), abs(outR))
         }
         ModuleType.DELAY -> {
           val out = (dsp as DelayDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.REVERB -> {
           val out = (dsp as ReverbDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.VOLUME_CONTROL -> {
-          val out = (dsp as VolumeControlDsp).process(params, sumPort(0), sumPort(1))
-          slots[outSlots[0]] = out
-          nodeEnergySample = out
+          val vc = dsp as VolumeControlDsp
+          val cv = sumPort(1)
+          val outL = vc.process(params, sumPortStereoL(0), cv)
+          val outR = vc.process(params, sumPortStereoR(0), cv)
+          slots[outSlots[0]] = outL
+          slotsR[outSlots[0]] = outR
+          nodeEnergySample = maxOf(abs(outL), abs(outR))
         }
         ModuleType.BITCRUSHER -> {
           val out = (dsp as BitcrusherDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.NOISE_GATE -> {
           val out = (dsp as NoiseGateDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.COMPRESSOR -> {
           val out = (dsp as CompressorDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.CHORUS_PHASER -> {
           val out = (dsp as ChorusPhaserDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.GRAPHIC_EQ -> {
           val out = (dsp as GraphicEqDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.LIMITER -> {
           val out = (dsp as LimiterDsp).process(params, sumPort(0))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.TREMOLO -> {
           val out = (dsp as TremoloDsp).process(params, sumPort(0), sumPort(1))
-          slots[outSlots[0]] = out
+          writeMono(outSlots[0], out)
+          nodeEnergySample = out
+        }
+        ModuleType.STEREO_DIVIDER -> {
+          val d = dsp as StereoDividerDsp
+          d.processFast(params, sumPortStereoL(0), sumPortStereoR(0))
+          // l_out carries strictly Left; r_out carries strictly Right; mix_out carries true stereo (L, R)
+          slots[outSlots[0]] = d.outL
+          slotsR[outSlots[0]] = 0f
+          slots[outSlots[1]] = 0f
+          slotsR[outSlots[1]] = d.outR
+          slots[outSlots[2]] = d.outMixL
+          slotsR[outSlots[2]] = d.outMixR
+          nodeEnergySample = maxOf(abs(d.outL), abs(d.outR), abs(d.outMixL), abs(d.outMixR))
+        }
+        ModuleType.SMOOTHER -> {
+          val out = (dsp as SmootherDsp).process(params, sumPort(0))
+          writeMono(outSlots[0], out)
+          nodeEnergySample = out
+        }
+        ModuleType.HARMONIC_EXCITER -> {
+          val out = (dsp as HarmonicExciterDsp).process(params, sumPort(0))
+          writeMono(outSlots[0], out)
+          nodeEnergySample = out
+        }
+        ModuleType.SHIMMER_VERB -> {
+          val out = (dsp as ShimmerVerbDsp).process(params, sumPort(0))
+          writeMono(outSlots[0], out)
+          nodeEnergySample = out
+        }
+        ModuleType.STUDIO_MONITOR -> {
+          val out = (dsp as StudioMonitorDsp).process(params, sumPort(0))
+          writeMono(outSlots[0], out)
+          nodeEnergySample = out
+        }
+        ModuleType.TWEETER_RIBBON -> {
+          val out = (dsp as TweeterRibbonDsp).process(params, sumPort(0))
+          writeMono(outSlots[0], out)
           nodeEnergySample = out
         }
         ModuleType.AUDIO_OUT -> {
-          val hasInput = hasPortSignal(0)
-          val audIn = if (hasInput) sumPort(0) else 0f
+          val hasCenter = hasPortSignal(0)
+          val hasL = n.inputPortCount > 1 && hasPortSignal(1)
+          val hasR = n.inputPortCount > 2 && hasPortSignal(2)
+          val hasInput = hasCenter || hasL || hasR
           if (hasInput) outConnected = true
-          val revDsp = dsp as ReverbDsp
-          val reverbed =
-            if (!params.muted && hasInput && params.reverbMix > 0.005f) {
-              revDsp.process(audIn, params.reverbSize, params.reverbDamping, params.reverbMix)
-            } else {
-              audIn
-            }
-          val scaled =
-            if (params.muted || !hasInput) 0f
-            else tanh((reverbed * params.masterGain).toDouble()).toFloat() * 0.88f
-          slots[outSlots[0]] = scaled
-          masterOutSample += scaled
-          nodeEnergySample = scaled
+
+          val centerL = if (hasCenter) sumPortStereoL(0) else 0f
+          val centerR = if (hasCenter) sumPortStereoR(0) else 0f
+          val rawL = centerL + if (hasL) sumPort(1) else 0f
+          val rawR = centerR + if (hasR) sumPortR(2) else 0f
+
+          val revL = dsp as ReverbDsp
+          val revR = outReverbsR[n.moduleId]
+          val applyRev = !params.muted && hasInput && params.reverbMix > 0.005f
+          val procL = if (applyRev) revL.process(rawL, params.reverbSize, params.reverbDamping, params.reverbMix) else rawL
+          val procR = if (applyRev && revR != null) revR.process(rawR, params.reverbSize, params.reverbDamping, params.reverbMix) else rawR
+
+          val scaledL = if (params.muted || !hasInput) 0f else tanh((procL * params.masterGain).toDouble()).toFloat() * 0.88f
+          val scaledR = if (params.muted || !hasInput) 0f else tanh((procR * params.masterGain).toDouble()).toFloat() * 0.88f
+
+          slots[outSlots[0]] = (scaledL + scaledR) * 0.5f
+          slotsR[outSlots[0]] = scaledR
+          masterOutL += scaledL
+          masterOutR += scaledR
+          nodeEnergySample = maxOf(abs(scaledL), abs(scaledR))
         }
       }
 
@@ -676,7 +829,9 @@ internal class DspGraphRunner(
       }
     }
 
-    lastMasterOutSample = masterOutSample
+    lastMasterOutL = masterOutL
+    lastMasterOutR = masterOutR
+    lastMasterOutSample = (masterOutL + masterOutR) * 0.5f
     lastOutConnected = outConnected
   }
 
@@ -688,6 +843,8 @@ internal class DspGraphRunner(
         type == ModuleType.VISUALIZER ||
         type == ModuleType.WOOFER ||
         type == ModuleType.SUBWOOFER ||
+        type == ModuleType.STUDIO_MONITOR ||
+        type == ModuleType.TWEETER_RIBBON ||
         type == ModuleType.LED_DIODE ||
         type == ModuleType.AUDIO_FILE ||
         type == ModuleType.AUDIO_IN
@@ -755,13 +912,18 @@ internal class DspGraphRunner(
       var nextSlot = 0
       val portLookup = HashMap<String, Int>(ordered.size * 4)
       val outSlotsPerModule = ArrayList<IntArray>(ordered.size)
+      val leftOnlyList = ArrayList<Boolean>(ordered.size * 2)
+      val rightOnlyList = ArrayList<Boolean>(ordered.size * 2)
       for (m in ordered) {
         val outNames = outputPortOrder(m)
         val arr = IntArray(outNames.size)
         for (pIdx in outNames.indices) {
           val slot = nextSlot++
           arr[pIdx] = slot
-          portLookup["${m.id}:${outNames[pIdx]}"] = slot
+          val pName = outNames[pIdx]
+          portLookup["${m.id}:$pName"] = slot
+          leftOnlyList.add(m.type == ModuleType.STEREO_DIVIDER && pName == "l_out")
+          rightOnlyList.add(m.type == ModuleType.STEREO_DIVIDER && pName == "r_out")
         }
         outSlotsPerModule.add(arr)
       }
@@ -835,6 +997,8 @@ internal class DspGraphRunner(
         totalPortSlots = nextSlot,
         totalInputSlots = injectedCursor,
         portLookup = portLookup,
+        slotIsLeftOnly = BooleanArray(nextSlot) { idx -> leftOnlyList[idx] },
+        slotIsRightOnly = BooleanArray(nextSlot) { idx -> rightOnlyList[idx] },
       )
     }
 
@@ -1071,14 +1235,15 @@ class AudioCircuitEngine {
     runner.seekAudioFile(moduleId, fraction, buf)
   }
 
-  fun renderOfflineWavSamples(
+  fun renderOfflineStereoWavSamples(
     modules: List<SynthModule>,
     wires: List<WireConnection>,
     durationSec: Float = 6f,
-  ): FloatArray {
+  ): Pair<FloatArray, FloatArray> {
     val clampedSec = durationSec.coerceIn(1f, 30f)
     val totalSamples = (SAMPLE_RATE * clampedSec).toInt()
-    val out = FloatArray(totalSamples)
+    val outL = FloatArray(totalSamples)
+    val outR = FloatArray(totalSamples)
     val offlineRunner = DspGraphRunner(SAMPLE_RATE.toFloat(), depth = 0)
     val graph = DspGraphRunner.compileGraph(modules, wires, cullUnreachable = true)
     val nodes = graph.nodes
@@ -1116,9 +1281,20 @@ class AudioCircuitEngine {
       )
       val fadeIn = if (i < fadeLen) i / fadeLen.toFloat() else 1f
       val fadeOut = if (i > totalSamples - fadeLen) (totalSamples - i) / fadeLen.toFloat() else 1f
-      out[i] = (tanh(offlineRunner.lastMasterOutSample.toDouble()).toFloat() * fadeIn * fadeOut).coerceIn(-1f, 1f)
+      val env = fadeIn * fadeOut
+      outL[i] = (tanh(offlineRunner.lastMasterOutL.toDouble()).toFloat() * env).coerceIn(-1f, 1f)
+      outR[i] = (tanh(offlineRunner.lastMasterOutR.toDouble()).toFloat() * env).coerceIn(-1f, 1f)
     }
-    return out
+    return outL to outR
+  }
+
+  fun renderOfflineWavSamples(
+    modules: List<SynthModule>,
+    wires: List<WireConnection>,
+    durationSec: Float = 6f,
+  ): FloatArray {
+    val (l, r) = renderOfflineStereoWavSamples(modules, wires, durationSec)
+    return FloatArray(l.size) { idx -> (l[idx] + r[idx]) * 0.5f }
   }
 
   fun updateCircuit(modules: List<SynthModule>, wires: List<WireConnection>) {
@@ -1254,11 +1430,11 @@ class AudioCircuitEngine {
     val minBytes =
       AudioTrack.getMinBufferSize(
         SAMPLE_RATE,
-        AudioFormat.CHANNEL_OUT_MONO,
+        AudioFormat.CHANNEL_OUT_STEREO,
         AudioFormat.ENCODING_PCM_FLOAT,
       )
-    // Generous AudioTrack ring headroom (~92ms) so UI gestures/recomposition never cause buffer underruns
-    val bufferBytes = maxOf(minBytes * 3, BLOCK_SIZE * 4 * 8)
+    // Generous stereo AudioTrack ring headroom so UI gestures/recomposition never cause buffer underruns
+    val bufferBytes = maxOf(minBytes * 3, BLOCK_SIZE * 2 * 4 * 8)
 
     val track =
       try {
@@ -1273,7 +1449,7 @@ class AudioCircuitEngine {
             AudioFormat.Builder()
               .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
               .setSampleRate(SAMPLE_RATE)
-              .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+              .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
               .build()
           )
           .setBufferSizeInBytes(bufferBytes)
@@ -1284,7 +1460,7 @@ class AudioCircuitEngine {
         return
       }
 
-    val outBlock = FloatArray(BLOCK_SIZE)
+    val outBlock = FloatArray(BLOCK_SIZE * 2)
     var moduleEnergy = FloatArray(32)
     var wireEnergy = FloatArray(64)
     var blockParams = emptyArray<ModuleParams>()
@@ -1364,9 +1540,12 @@ class AudioCircuitEngine {
             } else {
               1f
             }
-          val finalOut = tanh(runner.lastMasterOutSample.toDouble()).toFloat() * fadeGain
-          outBlock[sampleIdx] = finalOut
-          val absVal = abs(finalOut)
+          val finalL = tanh(runner.lastMasterOutL.toDouble()).toFloat() * fadeGain
+          val finalR = tanh(runner.lastMasterOutR.toDouble()).toFloat() * fadeGain
+          outBlock[sampleIdx * 2] = finalL
+          outBlock[sampleIdx * 2 + 1] = finalR
+          val finalOut = (finalL + finalR) * 0.5f
+          val absVal = maxOf(abs(finalL), abs(finalR))
           if (absVal > blockPeak) blockPeak = absVal
 
           if ((sampleIdx and 3) == 0) {
@@ -1386,7 +1565,7 @@ class AudioCircuitEngine {
           }
         }
 
-        track.write(outBlock, 0, BLOCK_SIZE, AudioTrack.WRITE_BLOCKING)
+        track.write(outBlock, 0, BLOCK_SIZE * 2, AudioTrack.WRITE_BLOCKING)
 
         val now = System.currentTimeMillis()
         if (now - lastTelemetryMs >= 50L) {

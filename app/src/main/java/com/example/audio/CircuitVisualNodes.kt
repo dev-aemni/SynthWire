@@ -216,6 +216,67 @@ fun ModuleHardwareVisualWell(
         modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
       )
 
+    ModuleType.STUDIO_MONITOR ->
+      StudioMonitorVisualCanvas(
+        moduleId = module.id,
+        telemetryFlow = telemetryFlow,
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+
+    ModuleType.TWEETER_RIBBON ->
+      TweeterRibbonVisualCanvas(
+        moduleId = module.id,
+        telemetryFlow = telemetryFlow,
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+
+    ModuleType.STEREO_DIVIDER ->
+      StereoDividerGlassWell(
+        moduleId = module.id,
+        p = module.params,
+        telemetryFlow = telemetryFlow,
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+
+    ModuleType.SMOOTHER ->
+      SmootherGlassWell(
+        moduleId = module.id,
+        p = module.params,
+        telemetryFlow = telemetryFlow,
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+
+    ModuleType.HARMONIC_EXCITER -> {
+      val p = module.params
+      KnobBankFaceplate(
+        knobs =
+          listOf(
+            RegulatorKnobSpec("AIR", p.exciterAir.coerceIn(0f, 1f), accent),
+            RegulatorKnobSpec("SUB", p.exciterSub.coerceIn(0f, 1f), PhosphorCyan),
+          ),
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+    }
+
+    ModuleType.SHIMMER_VERB -> {
+      val p = module.params
+      KnobBankFaceplate(
+        knobs =
+          listOf(
+            RegulatorKnobSpec("SHIM", p.shimmerMix.coerceIn(0f, 1f), accent),
+            RegulatorKnobSpec("PTCH", ((p.shimmerPitchSt + 12f) / 36f).coerceIn(0f, 1f), PhosphorCyan),
+            RegulatorKnobSpec("SIZE", p.reverbSize.coerceIn(0f, 1f), SignalAmber),
+          ),
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+    }
+
     ModuleType.VISUALIZER ->
       VisualizerModuleCanvas(
         module = module,
@@ -320,106 +381,148 @@ private fun WooferVisualCanvas(
   val excursion = ((rms * 0.7f + peak * 0.75f + beat * 0.35f) * 1.1f).coerceIn(0f, 1f)
 
   Box(
-    modifier = modifier.neuInset(cornerRadius = 10.dp, fillColor = Color(0xFF1A212C)),
+    modifier = modifier.neuInset(cornerRadius = 10.dp, fillColor = Color(0xFF141B24)),
   ) {
     Canvas(modifier = Modifier.fillMaxSize()) {
       val cx = size.width * 0.5f
       val cy = size.height * 0.5f
-      val maxR = minOf(size.width, size.height) * 0.45f
+      val maxR = minOf(size.width, size.height) * 0.46f
 
-      // Brushed metal outer mounting gasket
+      // Machined cast-alloy basket outer flange with metallic radial sheen
       drawCircle(
         brush =
           Brush.radialGradient(
-            colors = listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF0F172A)),
-            center = Offset(cx, cy),
-            radius = maxR * 1.05f,
+            colors = listOf(Color(0xFF64748B), Color(0xFF334155), Color(0xFF0F172A)),
+            center = Offset(cx - maxR * 0.14f, cy - maxR * 0.14f),
+            radius = maxR * 1.08f,
           ),
         radius = maxR,
-        center = Offset(cx, cy),
-      )
-
-      // 6 Radial Hex Bolts
-      for (i in 0 until 6) {
-        val ang = (i * 60f) * (PI.toFloat() / 180f)
-        val bx = cx + cos(ang) * maxR * 0.90f
-        val by = cy + sin(ang) * maxR * 0.90f
-        drawCircle(Color(0xFF94A3B8), radius = maxR * 0.065f, center = Offset(bx, by))
-        drawCircle(Color(0xFF0F172A), radius = maxR * 0.03f, center = Offset(bx, by))
-      }
-
-      // Outer rubber roll surround
-      drawCircle(
-        color = Color(0xFF0B0F17),
-        radius = maxR * 0.81f,
         center = Offset(cx, cy),
       )
       drawCircle(
         brush =
           Brush.linearGradient(
-            colors = listOf(Color(0xFF4B5563), Color(0xFF111827), Color(0xFF334155)),
+            colors = listOf(Color.White.copy(alpha = 0.25f), Color.Transparent, Color.Black.copy(alpha = 0.45f)),
             start = Offset(cx - maxR, cy - maxR),
             end = Offset(cx + maxR, cy + maxR),
           ),
-        radius = maxR * 0.78f,
+        radius = maxR * 0.99f,
         center = Offset(cx, cy),
-        style = Stroke(width = maxR * 0.13f),
+        style = Stroke(width = 1.8f),
       )
 
-      // Excursion-responsive ribbed cone
-      val coneScale = 1f + excursion * 0.11f
-      val coneR = maxR * 0.67f * coneScale
+      // 6 Machined Titanium Hex Bolts with slotted screw recess
+      for (i in 0 until 6) {
+        val ang = (i * 60f) * (PI.toFloat() / 180f)
+        val bx = cx + cos(ang) * maxR * 0.90f
+        val by = cy + sin(ang) * maxR * 0.90f
+        val boltR = maxR * 0.068f
+        drawCircle(Color(0xFF090D16), radius = boltR * 1.18f, center = Offset(bx, by))
+        drawCircle(
+          brush = Brush.radialGradient(listOf(Color(0xFFE2E8F0), Color(0xFF64748B)), Offset(bx - 1f, by - 1f), boltR),
+          radius = boltR,
+          center = Offset(bx, by),
+        )
+        drawLine(
+          color = Color(0xFF1E293B),
+          start = Offset(bx - boltR * 0.55f, by - boltR * 0.25f),
+          end = Offset(bx + boltR * 0.55f, by + boltR * 0.25f),
+          strokeWidth = 1.2f,
+        )
+      }
+
+      // Deep concave basket well + Butyl rubber roll surround with top-left specular arc
+      drawCircle(color = Color(0xFF06090F), radius = maxR * 0.82f, center = Offset(cx, cy))
+      drawCircle(
+        brush =
+          Brush.linearGradient(
+            colors = listOf(Color(0xFF525D6E), Color(0xFF0F172A), Color(0xFF334155)),
+            start = Offset(cx - maxR, cy - maxR),
+            end = Offset(cx + maxR, cy + maxR),
+          ),
+        radius = maxR * 0.77f,
+        center = Offset(cx, cy),
+        style = Stroke(width = maxR * 0.14f),
+      )
+      drawArc(
+        color = Color.White.copy(alpha = 0.24f),
+        startAngle = 195f,
+        sweepAngle = 110f,
+        useCenter = false,
+        topLeft = Offset(cx - maxR * 0.77f, cy - maxR * 0.77f),
+        size = Size(maxR * 1.54f, maxR * 1.54f),
+        style = Stroke(width = 1.6f, cap = StrokeCap.Round),
+      )
+
+      // Excursion-responsive woven Kevlar-slate cone
+      val coneScale = 1f + excursion * 0.12f
+      val coneR = maxR * 0.66f * coneScale
       drawCircle(
         brush =
           Brush.radialGradient(
-            colors = listOf(Color(0xFF374151), Color(0xFF1F2937), Color(0xFF0F172A)),
-            center = Offset(cx - coneR * 0.12f, cy - coneR * 0.12f),
+            colors = listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF0B111A)),
+            center = Offset(cx - coneR * 0.15f, cy - coneR * 0.15f),
             radius = coneR,
           ),
         radius = coneR,
         center = Offset(cx, cy),
       )
 
-      // Ribbed Kevlar texture rings
-      for (frac in listOf(0.54f, 0.72f, 0.88f)) {
+      // Woven cone ribs & subtle copper voice-coil heat shimmer
+      for (frac in listOf(0.46f, 0.62f, 0.77f, 0.90f)) {
         drawCircle(
-          color = Color.White.copy(alpha = 0.07f + excursion * 0.08f),
+          color = Color.White.copy(alpha = 0.08f + excursion * 0.09f),
           radius = coneR * frac,
           center = Offset(cx, cy),
-          style = Stroke(width = 1.2f),
+          style = Stroke(width = 1.15f),
+        )
+      }
+      for (i in 0 until 8) {
+        val ang = (i * 45f) * (PI.toFloat() / 180f)
+        drawLine(
+          color = Color.White.copy(alpha = 0.045f + excursion * 0.06f),
+          start = Offset(cx + cos(ang) * coneR * 0.34f, cy + sin(ang) * coneR * 0.34f),
+          end = Offset(cx + cos(ang) * coneR * 0.94f, cy + sin(ang) * coneR * 0.94f),
+          strokeWidth = 1.2f,
         )
       }
 
-      // Beat excursion glow ring
-      if (excursion > 0.08f) {
+      // Dynamic Beat excursion glow ring
+      if (excursion > 0.07f) {
         val glowColor = beatSpectrumColor(excursion, beat)
         drawCircle(
-          color = glowColor.copy(alpha = (excursion * 0.55f).coerceIn(0f, 0.7f)),
-          radius = coneR * 0.96f,
+          color = glowColor.copy(alpha = (excursion * 0.58f).coerceIn(0f, 0.75f)),
+          radius = coneR * 0.97f,
           center = Offset(cx, cy),
-          style = Stroke(width = 2.4f + excursion * 2.5f),
+          style = Stroke(width = 2.2f + excursion * 2.4f),
         )
       }
 
-      // 3D Glossy Dust Cap
-      val capR = maxR * (0.27f + excursion * 0.045f)
+      // 3D Glossy Poly Dust Cap with copper voice-coil inner rim
+      val capR = maxR * (0.27f + excursion * 0.05f)
       drawCircle(
         brush =
           Brush.radialGradient(
-            colors = listOf(Color(0xFF64748B), Color(0xFF1E293B), Color(0xFF090D16)),
-            center = Offset(cx - capR * 0.3f, cy - capR * 0.3f),
+            colors = listOf(Color(0xFF94A3B8), Color(0xFF1E293B), Color(0xFF05080F)),
+            center = Offset(cx - capR * 0.32f, cy - capR * 0.32f),
             radius = capR,
           ),
         radius = capR,
         center = Offset(cx, cy),
       )
+      drawCircle(
+        color = Color(0xFFD97706).copy(alpha = 0.22f + excursion * 0.55f),
+        radius = capR * 1.04f,
+        center = Offset(cx, cy),
+        style = Stroke(width = 1.3f),
+      )
       drawArc(
-        color = Color.White.copy(alpha = 0.28f),
+        color = Color.White.copy(alpha = 0.34f),
         startAngle = 200f,
         sweepAngle = 95f,
         useCenter = false,
-        topLeft = Offset(cx - capR * 0.7f, cy - capR * 0.7f),
-        size = Size(capR * 1.4f, capR * 1.4f),
+        topLeft = Offset(cx - capR * 0.72f, cy - capR * 0.72f),
+        size = Size(capR * 1.44f, capR * 1.44f),
         style = Stroke(width = 2f, cap = StrokeCap.Round),
       )
     }
@@ -439,78 +542,97 @@ private fun SubwooferVisualCanvas(
   val excursion = ((rms * 0.75f + peak * 0.85f + beat * 0.5f) * 1.15f).coerceIn(0f, 1f)
 
   Box(
-    modifier = modifier.neuInset(cornerRadius = 11.dp, fillColor = Color(0xFF11161F)),
+    modifier = modifier.neuInset(cornerRadius = 11.dp, fillColor = Color(0xFF0D1119)),
   ) {
     Canvas(modifier = Modifier.fillMaxSize()) {
       val cx = size.width * 0.5f
       val cy = size.height * 0.44f
-      val maxR = minOf(size.width * 0.42f, size.height * 0.38f)
+      val maxR = minOf(size.width * 0.42f, size.height * 0.39f)
 
-      // Brushed dark cabinet baffle border
+      // Brushed dark anodized cabinet baffle border with subtle beveled highlights
       drawRoundRect(
-        color = Color(0xFF1E293B),
-        topLeft = Offset(4f, 4f),
-        size = Size(size.width - 8f, size.height - 8f),
+        brush = Brush.verticalGradient(listOf(Color(0xFF334155), Color(0xFF0F172A))),
+        topLeft = Offset(3.5f, 3.5f),
+        size = Size(size.width - 7f, size.height - 7f),
         cornerRadius = CornerRadius(10f, 10f),
-        style = Stroke(width = 2f),
+        style = Stroke(width = 2.2f),
       )
 
       // Heavy cast aluminum basket rim
       drawCircle(
         brush =
           Brush.radialGradient(
-            colors = listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF090D16)),
-            center = Offset(cx, cy),
-            radius = maxR * 1.04f,
+            colors = listOf(Color(0xFF64748B), Color(0xFF1E293B), Color(0xFF070A10)),
+            center = Offset(cx - maxR * 0.1f, cy - maxR * 0.1f),
+            radius = maxR * 1.06f,
           ),
         radius = maxR,
         center = Offset(cx, cy),
       )
 
-      // 8 Heavy Subwoofer Bolts
+      // 8 Heavy Subwoofer Bolts with countersunk recesses
       for (i in 0 until 8) {
         val ang = (i * 45f) * (PI.toFloat() / 180f)
         val bx = cx + cos(ang) * maxR * 0.90f
         val by = cy + sin(ang) * maxR * 0.90f
-        drawCircle(Color(0xFFCBD5E1), radius = maxR * 0.055f, center = Offset(bx, by))
-        drawCircle(Color(0xFF0F172A), radius = maxR * 0.024f, center = Offset(bx, by))
+        val br = maxR * 0.058f
+        drawCircle(Color(0xFF04060A), radius = br * 1.25f, center = Offset(bx, by))
+        drawCircle(
+          brush = Brush.radialGradient(listOf(Color(0xFFE2E8F0), Color(0xFF475569)), Offset(bx - 1f, by - 1f), br),
+          radius = br,
+          center = Offset(bx, by),
+        )
       }
 
-      // Thick High-Excursion Double-Roll Surround
-      drawCircle(Color(0xFF070A10), radius = maxR * 0.80f, center = Offset(cx, cy))
+      // Thick High-Excursion Double-Roll Surround with stitched inner seam
+      drawCircle(Color(0xFF05070C), radius = maxR * 0.81f, center = Offset(cx, cy))
       drawCircle(
         brush =
           Brush.linearGradient(
-            colors = listOf(Color(0xFF6B7280), Color(0xFF111827), Color(0xFF4B5563)),
+            colors = listOf(Color(0xFF6B7280), Color(0xFF0F172A), Color(0xFF4B5563)),
             start = Offset(cx - maxR, cy - maxR),
             end = Offset(cx + maxR, cy + maxR),
           ),
         radius = maxR * 0.75f,
         center = Offset(cx, cy),
-        style = Stroke(width = maxR * 0.16f),
+        style = Stroke(width = maxR * 0.17f),
+      )
+      drawCircle(
+        color = Color(0xFFD97706).copy(alpha = 0.25f + excursion * 0.45f),
+        radius = maxR * 0.68f,
+        center = Offset(cx, cy),
+        style = Stroke(width = 1.2f),
       )
 
-      // Sub Cone expanding heavily on bass transients
-      val coneR = maxR * (0.64f + excursion * 0.10f)
+      // Carbon-fiber Sub Cone expanding heavily on bass transients
+      val coneR = maxR * (0.64f + excursion * 0.11f)
       drawCircle(
         brush =
           Brush.radialGradient(
-            colors = listOf(Color(0xFF273244), Color(0xFF121824), Color(0xFF070A10)),
-            center = Offset(cx, cy),
+            colors = listOf(Color(0xFF334155), Color(0xFF111827), Color(0xFF05070B)),
+            center = Offset(cx - coneR * 0.1f, cy - coneR * 0.1f),
             radius = coneR,
           ),
         radius = coneR,
         center = Offset(cx, cy),
       )
 
-      // Cross-braced radial ribs
+      // Structural cross-braced radial & concentric carbon weave ribs
+      for (frac in listOf(0.56f, 0.74f, 0.90f)) {
+        drawCircle(
+          color = Color.White.copy(alpha = 0.06f + excursion * 0.07f),
+          radius = coneR * frac,
+          center = Offset(cx, cy),
+          style = Stroke(width = 1.1f),
+        )
+      }
       for (i in 0 until 6) {
         val ang = (i * 60f + 15f) * (PI.toFloat() / 180f)
         drawLine(
-          color = Color.White.copy(alpha = 0.06f + excursion * 0.08f),
-          start = Offset(cx + cos(ang) * coneR * 0.48f, cy + sin(ang) * coneR * 0.48f),
-          end = Offset(cx + cos(ang) * coneR * 0.94f, cy + sin(ang) * coneR * 0.94f),
-          strokeWidth = 2f,
+          color = Color.White.copy(alpha = 0.07f + excursion * 0.09f),
+          start = Offset(cx + cos(ang) * coneR * 0.46f, cy + sin(ang) * coneR * 0.46f),
+          end = Offset(cx + cos(ang) * coneR * 0.95f, cy + sin(ang) * coneR * 0.95f),
+          strokeWidth = 2.1f,
         )
       }
 
@@ -518,37 +640,46 @@ private fun SubwooferVisualCanvas(
       val pulseColor = beatSpectrumColor(excursion, beat)
       if (excursion > 0.05f) {
         drawCircle(
-          color = pulseColor.copy(alpha = (excursion * 0.65f).coerceIn(0f, 0.85f)),
+          color = pulseColor.copy(alpha = (excursion * 0.68f).coerceIn(0f, 0.88f)),
           radius = maxR * (0.83f + excursion * 0.05f),
           center = Offset(cx, cy),
           style = Stroke(width = 2.5f + excursion * 3.5f),
         )
       }
 
-      // Big Carbon Inverted/Domed Dust Cap
-      val capR = maxR * (0.31f + excursion * 0.055f)
+      // Deep 3D Carbon Inverted/Domed Dust Cap
+      val capR = maxR * (0.31f + excursion * 0.06f)
       drawCircle(
         brush =
           Brush.radialGradient(
-            colors = listOf(Color(0xFF475569), Color(0xFF0F172A), Color(0xFF020617)),
-            center = Offset(cx - capR * 0.25f, cy - capR * 0.25f),
+            colors = listOf(Color(0xFF64748B), Color(0xFF0F172A), Color(0xFF020617)),
+            center = Offset(cx - capR * 0.28f, cy - capR * 0.28f),
             radius = capR,
           ),
         radius = capR,
         center = Offset(cx, cy),
       )
       drawCircle(
-        color = pulseColor.copy(alpha = 0.25f + excursion * 0.65f),
+        color = pulseColor.copy(alpha = 0.28f + excursion * 0.65f),
         radius = capR * 0.55f,
         center = Offset(cx, cy),
-        style = Stroke(width = 1.6f),
+        style = Stroke(width = 1.7f),
+      )
+      drawArc(
+        color = Color.White.copy(alpha = 0.28f),
+        startAngle = 205f,
+        sweepAngle = 90f,
+        useCenter = false,
+        topLeft = Offset(cx - capR * 0.72f, cy - capR * 0.72f),
+        size = Size(capR * 1.44f, capR * 1.44f),
+        style = Stroke(width = 2.2f, cap = StrokeCap.Round),
       )
 
       // Twin Tuned Reflex Bass Ports along bottom edge
       val portW = size.width * 0.24f
       val portH = size.height * 0.11f
       val portY = size.height - portH - 7f
-      val portGlow = pulseColor.copy(alpha = (excursion * 0.45f).coerceIn(0f, 0.65f))
+      val portGlow = pulseColor.copy(alpha = (excursion * 0.48f).coerceIn(0f, 0.72f))
       for (px in listOf(size.width * 0.14f, size.width * 0.62f)) {
         drawRoundRect(
           color = Color(0xFF020408),
@@ -1340,6 +1471,334 @@ private fun DynamicsMeterVisualWell(
         text = labelRight,
         style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
         color = Color(0xFFCBD5E1),
+        modifier = Modifier.padding(end = 10.dp),
+      )
+    }
+  }
+}
+
+@Composable
+private fun StudioMonitorVisualCanvas(
+  moduleId: String,
+  telemetryFlow: StateFlow<AudioTelemetry>,
+  accent: Color,
+  modifier: Modifier = Modifier,
+) {
+  val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+  val rms = telemetry.moduleLevels[moduleId] ?: 0f
+  val peak = telemetry.modulePeaks[moduleId] ?: 0f
+  val beat = telemetry.beatPulse
+  val excursion = ((rms * 0.72f + peak * 0.78f + beat * 0.4f) * 1.15f).coerceIn(0f, 1f)
+
+  Box(
+    modifier = modifier.neuInset(cornerRadius = 11.dp, fillColor = Color(0xFF141821)),
+  ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      // Cabinet satin trim
+      drawRoundRect(
+        brush = Brush.verticalGradient(listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF0F172A))),
+        topLeft = Offset(3f, 3f),
+        size = Size(size.width - 6f, size.height - 6f),
+        cornerRadius = CornerRadius(10f, 10f),
+        style = Stroke(width = 2.2f),
+      )
+
+      // Top AMT Ribbon Tweeter Waveguide
+      val twW = size.width * 0.44f
+      val twH = size.height * 0.24f
+      val twX = (size.width - twW) * 0.5f
+      val twY = size.height * 0.09f
+      drawRoundRect(
+        brush = Brush.linearGradient(listOf(Color(0xFF334155), Color(0xFF0F172A))),
+        topLeft = Offset(twX, twY),
+        size = Size(twW, twH),
+        cornerRadius = CornerRadius(6f, 6f),
+      )
+      drawRoundRect(
+        color = Color(0xFFD97706).copy(alpha = 0.35f + excursion * 0.45f),
+        topLeft = Offset(twX, twY),
+        size = Size(twW, twH),
+        cornerRadius = CornerRadius(6f, 6f),
+        style = Stroke(width = 1.4f),
+      )
+      for (i in 0 until 6) {
+        val sx = twX + twW * (0.20f + i * 0.12f)
+        drawLine(
+          color = Color(0xFFFBBF24).copy(alpha = 0.45f + excursion * 0.55f),
+          start = Offset(sx, twY + 4f),
+          end = Offset(sx, twY + twH - 4f),
+          strokeWidth = 1.6f,
+        )
+      }
+
+      // Main 2-Way Yellow-Gold Kevlar Mid/Bass Woofer Cone
+      val cx = size.width * 0.5f
+      val cy = size.height * 0.61f
+      val maxR = minOf(size.width * 0.31f, size.height * 0.29f)
+      drawCircle(Color(0xFF070A10), radius = maxR * 1.04f, center = Offset(cx, cy))
+      drawCircle(
+        brush = Brush.linearGradient(listOf(Color(0xFF475569), Color(0xFF0F172A))),
+        radius = maxR * 0.90f,
+        center = Offset(cx, cy),
+        style = Stroke(width = maxR * 0.20f),
+      )
+      val coneR = maxR * (0.76f + excursion * 0.10f)
+      drawCircle(
+        brush =
+          Brush.radialGradient(
+            colors = listOf(Color(0xFFF59E0B), Color(0xFFB45309), Color(0xFF451A03)),
+            center = Offset(cx - coneR * 0.14f, cy - coneR * 0.14f),
+            radius = coneR,
+          ),
+        radius = coneR,
+        center = Offset(cx, cy),
+      )
+      for (frac in listOf(0.55f, 0.78f)) {
+        drawCircle(
+          color = Color.Black.copy(alpha = 0.22f),
+          radius = coneR * frac,
+          center = Offset(cx, cy),
+          style = Stroke(width = 1.1f),
+        )
+      }
+      // Phase plug / Dust cap
+      val capR = maxR * (0.29f + excursion * 0.04f)
+      drawCircle(
+        brush = Brush.radialGradient(listOf(Color(0xFF475569), Color(0xFF090D16)), Offset(cx - capR * 0.25f, cy - capR * 0.25f), capR),
+        radius = capR,
+        center = Offset(cx, cy),
+      )
+      if (excursion > 0.08f) {
+        drawCircle(
+          color = accent.copy(alpha = excursion * 0.6f),
+          radius = coneR * 1.02f,
+          center = Offset(cx, cy),
+          style = Stroke(width = 2.0f + excursion * 2f),
+        )
+      }
+
+      // Front slot bass reflex port + bi-amp power LED
+      val portW = size.width * 0.60f
+      val portH = size.height * 0.08f
+      drawRoundRect(
+        color = Color(0xFF030509),
+        topLeft = Offset((size.width - portW) * 0.5f, size.height - portH - 5f),
+        size = Size(portW, portH),
+        cornerRadius = CornerRadius(portH * 0.5f, portH * 0.5f),
+      )
+      drawCircle(
+        color = if (rms > 0.02f) SignalEmerald else Color(0xFF334155),
+        radius = 2.6f,
+        center = Offset(size.width - 12f, 12f),
+      )
+    }
+  }
+}
+
+@Composable
+private fun TweeterRibbonVisualCanvas(
+  moduleId: String,
+  telemetryFlow: StateFlow<AudioTelemetry>,
+  accent: Color,
+  modifier: Modifier = Modifier,
+) {
+  val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+  val rms = telemetry.moduleLevels[moduleId] ?: 0f
+  val peak = telemetry.modulePeaks[moduleId] ?: 0f
+  val energy = ((rms * 1.2f + peak * 0.6f)).coerceIn(0f, 1f)
+
+  Box(
+    modifier = modifier.neuInset(cornerRadius = 10.dp, fillColor = Color(0xFF111822)),
+  ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      // Brushed Aluminum Horn Waveguide Plate
+      drawRoundRect(
+        brush = Brush.linearGradient(listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF334155))),
+        topLeft = Offset(6f, 6f),
+        size = Size(size.width - 12f, size.height - 12f),
+        cornerRadius = CornerRadius(8f, 8f),
+        style = Stroke(width = 2.2f),
+      )
+      // Corner mounting screws
+      for ((sx, sy) in listOf(
+        Offset(14f, 14f),
+        Offset(size.width - 14f, 14f),
+        Offset(14f, size.height - 14f),
+        Offset(size.width - 14f, size.height - 14f),
+      )) {
+        drawCircle(Color(0xFF94A3B8), radius = 2.8f, center = Offset(sx, sy))
+        drawCircle(Color(0xFF0F172A), radius = 1.2f, center = Offset(sx, sy))
+      }
+
+      // Recessed Planar Ribbon Aperture
+      val apW = size.width * 0.58f
+      val apH = size.height * 0.64f
+      val apX = (size.width - apW) * 0.5f
+      val apY = (size.height - apH) * 0.5f
+      drawRoundRect(
+        color = Color(0xFF060A11),
+        topLeft = Offset(apX, apY),
+        size = Size(apW, apH),
+        cornerRadius = CornerRadius(6f, 6f),
+      )
+      // Corrugated Aluminum Ribbon Foil Slats glowing with HF energy
+      val slatCount = 7
+      for (i in 0 until slatCount) {
+        val y = apY + apH * (0.14f + i * (0.72f / (slatCount - 1)))
+        val shimmer = (0.35f + energy * 0.65f)
+        drawLine(
+          brush =
+            Brush.horizontalGradient(
+              colors = listOf(Color(0xFF64748B), accent.copy(alpha = shimmer), Color(0xFFE2E8F0), accent.copy(alpha = shimmer), Color(0xFF64748B)),
+              startX = apX + 6f,
+              endX = apX + apW - 6f,
+            ),
+          start = Offset(apX + 6f, y),
+          end = Offset(apX + apW - 6f, y),
+          strokeWidth = 2.1f + energy * 1.1f,
+          cap = StrokeCap.Round,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun StereoDividerGlassWell(
+  moduleId: String,
+  p: ModuleParams,
+  telemetryFlow: StateFlow<AudioTelemetry>,
+  accent: Color,
+  modifier: Modifier = Modifier,
+) {
+  val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+  val rms = (telemetry.moduleLevels[moduleId] ?: 0f).coerceIn(0f, 1f)
+  val lFrac = (p.stereoLeftGain / 2f).coerceIn(0f, 1f)
+  val rFrac = (p.stereoRightGain / 2f).coerceIn(0f, 1f)
+  val mixFrac = p.stereoMixBalance.coerceIn(0f, 1f)
+
+  Box(
+    modifier =
+      modifier
+        .clip(RoundedCornerShape(10.dp))
+        .background(Color.White.copy(alpha = 0.42f))
+        .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+  ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      val padX = 10f
+      val barW = size.width - padX * 2f
+      val lY = size.height * 0.24f
+      val rY = size.height * 0.54f
+      val mY = size.height * 0.82f
+
+      // Left rail (Cyan)
+      drawRoundRect(Color(0xFFCBD5E1).copy(alpha = 0.45f), Offset(padX, lY), Size(barW, 7f), CornerRadius(3.5f, 3.5f))
+      drawRoundRect(
+        color = PhosphorCyan.copy(alpha = 0.72f + rms * 0.28f),
+        topLeft = Offset(padX, lY),
+        size = Size(barW * lFrac, 7f),
+        cornerRadius = CornerRadius(3.5f, 3.5f),
+      )
+
+      // Right rail (Magenta/Amber)
+      drawRoundRect(Color(0xFFCBD5E1).copy(alpha = 0.45f), Offset(padX, rY), Size(barW, 7f), CornerRadius(3.5f, 3.5f))
+      drawRoundRect(
+        color = SignalMagenta.copy(alpha = 0.72f + rms * 0.28f),
+        topLeft = Offset(padX, rY),
+        size = Size(barW * rFrac, 7f),
+        cornerRadius = CornerRadius(3.5f, 3.5f),
+      )
+
+      // Mixed Stereo Pan slider line + dot
+      drawLine(Color(0xFF94A3B8).copy(alpha = 0.6f), Offset(padX, mY), Offset(padX + barW, mY), strokeWidth = 2f, cap = StrokeCap.Round)
+      val dotX = padX + barW * mixFrac
+      drawCircle(Color.White, radius = 4.6f, center = Offset(dotX, mY))
+      drawCircle(accent, radius = 3.0f, center = Offset(dotX, mY))
+    }
+    Row(
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.Top,
+      modifier = Modifier.fillMaxSize().padding(horizontal = 9.dp, vertical = 2.dp),
+    ) {
+      Text(
+        text = "L ${(p.stereoLeftGain * 100).toInt()}%",
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+        color = PhosphorCyan,
+      )
+      Text(
+        text = "MIX ${(p.stereoMixBalance * 100).toInt()}%",
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+        color = InkPrimary,
+      )
+      Text(
+        text = "R ${(p.stereoRightGain * 100).toInt()}%",
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+        color = SignalMagenta,
+      )
+    }
+  }
+}
+
+@Composable
+private fun SmootherGlassWell(
+  moduleId: String,
+  p: ModuleParams,
+  telemetryFlow: StateFlow<AudioTelemetry>,
+  accent: Color,
+  modifier: Modifier = Modifier,
+) {
+  val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+  val supNorm = (telemetry.moduleMeters[moduleId] ?: 0f).coerceIn(0f, 1f)
+  val rms = (telemetry.moduleLevels[moduleId] ?: 0f).coerceIn(0f, 1f)
+
+  Box(
+    modifier =
+      modifier
+        .clip(RoundedCornerShape(10.dp))
+        .background(Color.White.copy(alpha = 0.44f))
+        .border(1.dp, accent.copy(alpha = 0.38f), RoundedCornerShape(10.dp)),
+  ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      val padX = 10f
+      val barW = size.width - padX * 2f
+      val midY = size.height * 0.62f
+
+      // Glass Vocal Isolation Wave + Suppression Bar
+      drawRoundRect(
+        color = Color(0xFFE2E8F0).copy(alpha = 0.6f),
+        topLeft = Offset(padX, midY),
+        size = Size(barW, 8f),
+        cornerRadius = CornerRadius(4f, 4f),
+      )
+      val activeFrac = if (p.smootherStrength <= 0.002f) 0f else (supNorm * 0.85f + rms * 0.15f).coerceIn(0.05f, 1f)
+      drawRoundRect(
+        brush = Brush.horizontalGradient(listOf(accent, PhosphorCyan)),
+        topLeft = Offset(padX, midY),
+        size = Size(barW * activeFrac, 8f),
+        cornerRadius = CornerRadius(4f, 4f),
+      )
+
+      // Smooth center vocal highlight dot
+      drawCircle(
+        color = if (p.smootherStrength <= 0.002f) Color(0xFF94A3B8) else accent,
+        radius = 3.5f + rms * 3f,
+        center = Offset(size.width - padX - 4f, size.height * 0.28f),
+      )
+    }
+    Row(
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.Top,
+      modifier = Modifier.fillMaxSize().padding(horizontal = 9.dp, vertical = 4.dp),
+    ) {
+      Text(
+        text = if (p.smootherStrength <= 0.002f) "0% PASS" else "VOCAL ISOLATE",
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+        color = accent,
+      )
+      Text(
+        text = "BG -${(supNorm * p.smootherStrength * 100).toInt()}%",
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+        color = InkPrimary,
         modifier = Modifier.padding(end = 10.dp),
       )
     }

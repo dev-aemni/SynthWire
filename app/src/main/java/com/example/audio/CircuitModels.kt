@@ -55,6 +55,12 @@ enum class ModuleType(
   GRAPHIC_EQ("5-Band EQ", "GEQ", ModuleCategory.FILTER_EQ),
   LIMITER("Limiter / Norm", "LIM", ModuleCategory.UTILITY),
   TREMOLO("Tremolo FX", "TREM", ModuleCategory.UTILITY),
+  STEREO_DIVIDER("Stereo Divider", "L/R", ModuleCategory.UTILITY),
+  SMOOTHER("Smoother", "VOCL", ModuleCategory.UTILITY),
+  HARMONIC_EXCITER("Harmonic Prism", "PRSM", ModuleCategory.UTILITY),
+  SHIMMER_VERB("Shimmer Cloud", "SHIM", ModuleCategory.UTILITY),
+  STUDIO_MONITOR("Studio Monitor", "MON", ModuleCategory.SPEAKER_VIS),
+  TWEETER_RIBBON("Ribbon Tweeter", "TWTR", ModuleCategory.SPEAKER_VIS),
 }
 
 enum class ModuleCategory {
@@ -309,6 +315,22 @@ data class ModuleParams(
   val geq1kDb: Float = 0f,
   val geq4kDb: Float = 0f,
   val geq12kDb: Float = 0f,
+  // Stereo Divider (0..200% Left/Right + Mixed % Balance)
+  val stereoLeftGain: Float = 1.0f,
+  val stereoRightGain: Float = 1.0f,
+  val stereoMixBalance: Float = 0.5f,
+  // Smoother (Vocal Isolator & Background Suppressor)
+  val smootherStrength: Float = 0.65f,
+  val smootherVocalFocus: Float = 0.72f,
+  val smootherGate: Float = 0.38f,
+  // Harmonic Prism Exciter & Shimmer Cloud
+  val exciterAir: Float = 0.0f,
+  val exciterSub: Float = 0.0f,
+  val shimmerMix: Float = 0.0f,
+  val shimmerPitchSt: Float = 12f,
+  // Studio Monitor & Ribbon Tweeter Speakers
+  val monitorTweeterDb: Float = 0f,
+  val monitorSubDb: Float = 0f,
 )
 
 @Immutable
@@ -386,6 +408,8 @@ fun portsFor(type: ModuleType): List<PortDef> =
     ModuleType.AUDIO_OUT ->
       listOf(
         PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("in_l", "LEFT L", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("in_r", "RIGHT R", PortDirection.INPUT, PortSignalKind.AUDIO),
       )
     ModuleType.AMPLIFIER_MACHINE ->
       listOf(
@@ -636,6 +660,38 @@ fun portsFor(type: ModuleType): List<PortDef> =
         PortDef("cv", "RATE CV", PortDirection.INPUT, PortSignalKind.CV),
         PortDef("out", "OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
       )
+    ModuleType.STEREO_DIVIDER ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("l_out", "L OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+        PortDef("r_out", "R OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+        PortDef("mix_out", "MIX OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.SMOOTHER ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "VOCAL", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.HARMONIC_EXCITER ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "PRISM", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.SHIMMER_VERB ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "CLOUD", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.STUDIO_MONITOR ->
+      listOf(
+        PortDef("in", "MON IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "THRU", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.TWEETER_RIBBON ->
+      listOf(
+        PortDef("in", "HF IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "HF OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
   }
 
 fun defaultParamsFor(type: ModuleType): ModuleParams =
@@ -647,14 +703,15 @@ fun defaultParamsFor(type: ModuleType): ModuleParams =
         ampVoicing = AmpVoicing.STUDIO,
         ampPitchSemitones = 0f,
         ampSpeed = 1.0f,
-        ampBassDb = 4f,
-        ampTrebleDb = 2.5f,
+        ampBassDb = 0f,
+        ampTrebleDb = 0f,
         ampMidDb = 0f,
-        ampCh1Gain = 0.85f,
-        ampCh2Gain = 0.75f,
-        ampAuxGain = 0.65f,
-        ampMasterVol = 0.85f,
-        driveGain = 1.35f,
+        ampCh1Gain = 1.0f,
+        ampCh2Gain = 1.0f,
+        ampAuxGain = 1.0f,
+        ampMasterVol = 1.0f,
+        driveGain = 1.0f,
+        reverbMix = 0f,
       )
     ModuleType.CLASS_A_AMP ->
       ModuleParams(
@@ -827,5 +884,43 @@ fun defaultParamsFor(type: ModuleType): ModuleParams =
         waveform = WaveformType.SINE,
         fxRateHz = 4.5f,
         fxDepth = 0.65f,
+      )
+    ModuleType.STEREO_DIVIDER ->
+      ModuleParams(
+        stereoLeftGain = 1.0f,
+        stereoRightGain = 1.0f,
+        stereoMixBalance = 0.5f,
+      )
+    ModuleType.SMOOTHER ->
+      ModuleParams(
+        smootherStrength = 0.65f,
+        smootherVocalFocus = 0.72f,
+        smootherGate = 0.38f,
+      )
+    ModuleType.HARMONIC_EXCITER ->
+      ModuleParams(
+        exciterAir = 0.0f,
+        exciterSub = 0.0f,
+      )
+    ModuleType.SHIMMER_VERB ->
+      ModuleParams(
+        reverbSize = 0.76f,
+        reverbDamping = 0.35f,
+        shimmerMix = 0.0f,
+        shimmerPitchSt = 12f,
+      )
+    ModuleType.STUDIO_MONITOR ->
+      ModuleParams(
+        wooferInches = 8,
+        cabResonanceHz = 62f,
+        cabBrightness = 14000f,
+        monitorTweeterDb = 0f,
+        monitorSubDb = 0f,
+      )
+    ModuleType.TWEETER_RIBBON ->
+      ModuleParams(
+        cabResonanceHz = 2400f,
+        cabBrightness = 16500f,
+        monitorTweeterDb = 0f,
       )
   }

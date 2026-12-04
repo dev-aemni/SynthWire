@@ -316,6 +316,7 @@ internal class NpnTransistorDsp {
 internal class PreampDsp {
   fun process(params: ModuleParams, input: Float): Float {
     val gain = params.preampGain.coerceIn(0.5f, 12f)
+    if (abs(gain - 1f) < 0.01f && params.preampWarmth <= 0.01f) return input
     val warmth = params.preampWarmth.coerceIn(0f, 1f) * 0.32f
     val driven = input * gain
     return (tanh((driven + warmth).toDouble()) - tanh(warmth.toDouble())).toFloat()
@@ -578,16 +579,26 @@ internal class ClassAAmpDsp(sampleRate: Float) {
     val dynGain = (params.preampGain * (1f + gainCv * 0.5f)).coerceIn(0.4f, 10f)
     val absIn = abs(input * dynGain)
     sagEnv = sagEnv * 0.996f + absIn * 0.004f
-    val sagAtten = 1f / (1f + sagEnv * params.classASag.coerceIn(0f, 1.5f) * 1.6f)
-    val bias = 0.24f * params.preampWarmth.coerceIn(0f, 1f)
+    val sag = params.classASag.coerceIn(0f, 1.5f)
+    val warmth = params.preampWarmth.coerceIn(0f, 1f)
+    val sagAtten = 1f / (1f + sagEnv * sag * 1.6f)
+    val bias = 0.24f * warmth
     val driven = input * dynGain * sagAtten
-    val tubeStage = (tanh((driven + bias).toDouble()) - tanh(bias.toDouble())).toFloat()
+    val tubeStage =
+      if (warmth <= 0.01f && sag <= 0.01f && abs(driven) <= 1.0f) {
+        driven
+      } else {
+        (tanh((driven + bias).toDouble()) - tanh(bias.toDouble())).toFloat()
+      }
 
     if (bassEq.shouldRefreshCoeffs()) {
       bassEq.updateLowShelf(115f, params.ampBassDb)
       trebleEq.updateHighShelf(3800f, params.ampTrebleDb)
     }
-    val toned = trebleEq.processSample(bassEq.processSample(tubeStage))
+    var toned = if (abs(params.ampBassDb) >= 0.02f) bassEq.processSample(tubeStage) else tubeStage
+    if (abs(params.ampTrebleDb) >= 0.02f) {
+      toned = trebleEq.processSample(toned)
+    }
     outMain = (toned * params.ampMasterVol).coerceIn(-1.4f, 1.4f)
     outPre = tubeStage
   }
@@ -617,8 +628,17 @@ internal class ClassDAmpDsp(sampleRate: Float) {
       trebleEq.updateHighShelf(5200f, params.ampTrebleDb)
       subLpf.updateFilter(FilterMode.LOW_PASS, 120f, 0.85f)
     }
-    val eq = trebleEq.processSample(bassEq.processSample(sum))
-    outMain = (tanh((eq * params.driveGain * params.ampMasterVol * 0.85f).toDouble()) * 1.12).toFloat().coerceIn(-1.35f, 1.35f)
+    var eq = if (abs(params.ampBassDb) >= 0.02f) bassEq.processSample(sum) else sum
+    if (abs(params.ampTrebleDb) >= 0.02f) {
+      eq = trebleEq.processSample(eq)
+    }
+    val scaled = eq * params.driveGain * params.ampMasterVol
+    outMain =
+      if (params.driveGain <= 1.01f && abs(scaled) <= 1.0f) {
+        scaled
+      } else {
+        (tanh((scaled * 0.85f).toDouble()) * 1.12).toFloat().coerceIn(-1.35f, 1.35f)
+      }
     outSub = (subLpf.processSample(outMain) * 1.15f).coerceIn(-1.35f, 1.35f)
   }
 
@@ -667,13 +687,23 @@ internal class BridgeAmpDsp(sampleRate: Float) {
   data class Outputs(val btlOut: Float, val invOut: Float)
 
   fun processFast(params: ModuleParams, inPos: Float, inNeg: Float) {
-    val diff = (inPos - inNeg) * params.preampGain.coerceIn(0.5f, 8f)
+    val gain = params.preampGain.coerceIn(0.5f, 8f)
+    val diff = (inPos - inNeg) * gain
     if (bassEq.shouldRefreshCoeffs()) {
       bassEq.updateLowShelf(100f, params.ampBassDb)
       trebleEq.updateHighShelf(4500f, params.ampTrebleDb)
     }
-    val eq = trebleEq.processSample(bassEq.processSample(diff))
-    outBtl = (tanh((eq * params.ampMasterVol).toDouble()) * 1.05).toFloat().coerceIn(-1.4f, 1.4f)
+    var eq = if (abs(params.ampBassDb) >= 0.02f) bassEq.processSample(diff) else diff
+    if (abs(params.ampTrebleDb) >= 0.02f) {
+      eq = trebleEq.processSample(eq)
+    }
+    val outLin = eq * params.ampMasterVol
+    outBtl =
+      if (gain <= 1.01f && abs(outLin) <= 1.0f) {
+        outLin
+      } else {
+        (tanh(outLin.toDouble()) * 1.05).toFloat().coerceIn(-1.4f, 1.4f)
+      }
     outInv = -outBtl
   }
 
@@ -685,6 +715,7 @@ internal class BridgeAmpDsp(sampleRate: Float) {
 
 /**
  * Multi-input Amplifier Machine: Pitch + Speed + 3-Band EQ + Voicing + Main/Sub/Pre outputs.
+ * Passes audio 100% unmodified when controls are at neutral / 0-change state.
  */
 internal class AmplifierMachineDsp(sampleRate: Float) {
   private val pitchShifter = PitchShifterDsp(sampleRate)
@@ -722,25 +753,42 @@ internal class AmplifierMachineDsp(sampleRate: Float) {
     val totalSemis = pitchSemis + speedSemis
     val pitched = pitchShifter.shiftSample(preMix, totalSemis)
 
+    var bExtra = 0f
+    var mExtra = 0f
+    var tExtra = 0f
+    when (params.ampVoicing) {
+      AmpVoicing.STUDIO -> Unit
+      AmpVoicing.TUBE -> { bExtra = 2f; mExtra = 1.5f; tExtra = -1.5f }
+      AmpVoicing.HIFI -> { bExtra = 1.5f; mExtra = -1.5f; tExtra = 2.5f }
+      AmpVoicing.BASS_PRO -> { bExtra = 5.5f; mExtra = -1f; tExtra = -1f }
+    }
+    val totalBassDb = params.ampBassDb + bExtra
+    val totalMidDb = params.ampMidDb + mExtra
+    val totalTrebleDb = params.ampTrebleDb + tExtra
+
     if (bassEq.shouldRefreshCoeffs()) {
-      var bExtra = 0f
-      var mExtra = 0f
-      var tExtra = 0f
-      when (params.ampVoicing) {
-        AmpVoicing.STUDIO -> Unit
-        AmpVoicing.TUBE -> { bExtra = 2f; mExtra = 1.5f; tExtra = -1.5f }
-        AmpVoicing.HIFI -> { bExtra = 1.5f; mExtra = -1.5f; tExtra = 2.5f }
-        AmpVoicing.BASS_PRO -> { bExtra = 5.5f; mExtra = -1f; tExtra = -1f }
-      }
-      bassEq.updateLowShelf(105f, params.ampBassDb + bExtra)
-      midEq.updatePeaking(1100f, 1.1f, params.ampMidDb + mExtra)
-      trebleEq.updateHighShelf(4200f, params.ampTrebleDb + tExtra)
+      bassEq.updateLowShelf(105f, totalBassDb)
+      midEq.updatePeaking(1100f, 1.1f, totalMidDb)
+      trebleEq.updateHighShelf(4200f, totalTrebleDb)
       subLpf.updateFilter(FilterMode.LOW_PASS, 125f, 0.85f)
     }
 
-    val eqOut = trebleEq.processSample(midEq.processSample(bassEq.processSample(pitched)))
-    val satBias = if (params.ampVoicing == AmpVoicing.TUBE) 0.12 else 0.0
-    val driven = (tanh((eqOut * params.driveGain.coerceIn(0.3f, 5f) + satBias)) - tanh(satBias)).toFloat()
+    var eqOut = if (abs(totalBassDb) > 0.02f) bassEq.processSample(pitched) else pitched
+    if (abs(totalMidDb) > 0.02f) {
+      eqOut = midEq.processSample(eqOut)
+    }
+    if (abs(totalTrebleDb) > 0.02f) {
+      eqOut = trebleEq.processSample(eqOut)
+    }
+
+    val safeDrive = params.driveGain.coerceIn(0.3f, 5f)
+    val driven =
+      if (params.ampVoicing != AmpVoicing.TUBE && safeDrive <= 1.01f && abs(eqOut) <= 1.0f) {
+        eqOut * safeDrive
+      } else {
+        val satBias = if (params.ampVoicing == AmpVoicing.TUBE) 0.12 else 0.0
+        (tanh((eqOut * safeDrive + satBias)) - tanh(satBias)).toFloat()
+      }
     val reverbed =
       if (params.reverbMix > 0.005f) {
         reverb.process(driven, params.reverbSize, params.reverbDamping, params.reverbMix)
@@ -1020,6 +1068,7 @@ internal class DelayDsp(private val sampleRate: Float) {
   private var writeIdx = 0
 
   fun process(params: ModuleParams, input: Float): Float {
+    val mix = params.delayMix.coerceIn(0f, 1f)
     val delaySamples = ((params.delayMs / 1000f) * sampleRate).toInt().coerceIn(1, maxSamples - 2)
     var readIdx = writeIdx - delaySamples
     if (readIdx < 0) readIdx += maxSamples
@@ -1028,7 +1077,7 @@ internal class DelayDsp(private val sampleRate: Float) {
     buffer[writeIdx] = tanh((input + delayed * fb).toDouble()).toFloat()
     writeIdx++
     if (writeIdx >= maxSamples) writeIdx = 0
-    val mix = params.delayMix.coerceIn(0f, 1f)
+    if (mix <= 0.002f) return input
     return input * (1f - mix) + delayed * mix
   }
 }
@@ -1121,6 +1170,10 @@ internal class CompressorDsp(private val sampleRate: Float) {
 
   fun process(params: ModuleParams, input: Float): Float {
     val safeIn = if (input.isFinite()) input else 0f
+    if (params.compRatio <= 1.01f && abs(params.compMakeupDb) < 0.05f) {
+      gainReductionDb = 0f
+      return safeIn
+    }
     val absIn = maxOf(abs(safeIn), 1e-6f)
     val inDb = 20f * kotlin.math.log10(absIn)
     val atkCoeff = exp(-1f / (params.attackSec.coerceIn(0.001f, 0.25f) * sampleRate))
@@ -1129,7 +1182,7 @@ internal class CompressorDsp(private val sampleRate: Float) {
     envDb = coeff * envDb + (1f - coeff) * inDb
 
     val threshDb = params.compThresholdDb.coerceIn(-48f, -1f)
-    val ratio = params.compRatio.coerceIn(1.1f, 20f)
+    val ratio = params.compRatio.coerceIn(1.0f, 20f)
     val kneeDb = 4f
     val over = envDb - threshDb
     val grDb =
@@ -1157,6 +1210,14 @@ internal class LimiterDsp(private val sampleRate: Float) {
 
   fun process(params: ModuleParams, input: Float): Float {
     val safeIn = if (input.isFinite()) input else 0f
+    if (abs(params.limiterDriveDb) < 0.05f &&
+      params.limiterCeilingDb >= -0.05f &&
+      !params.limiterSoftClip &&
+      abs(safeIn) <= 1.0f
+    ) {
+      reductionNorm = 0f
+      return safeIn
+    }
     val driveLin = 10f.pow(params.limiterDriveDb.coerceIn(-6f, 18f) / 20f)
     val ceilingLin = 10f.pow(params.limiterCeilingDb.coerceIn(-18f, 0f) / 20f).coerceIn(0.1f, 1.0f)
     val driven = safeIn * driveLin
@@ -1189,15 +1250,15 @@ internal class ChorusPhaserDsp(private val sampleRate: Float) {
 
   fun process(params: ModuleParams, input: Float): Float {
     val safeIn = if (input.isFinite()) input else 0f
+    val mix = params.fxMix.coerceIn(0f, 1f)
+    if (mix <= 0.002f) return safeIn
     val rate = params.fxRateHz.coerceIn(0.08f, 10f)
     lfoPhase = (lfoPhase + rate / sampleRate.toDouble()) % 1.0
     val lfo = (0.5 + 0.5 * sin(lfoPhase * 2.0 * PI)).toFloat()
     val depth = params.fxDepth.coerceIn(0f, 1f)
     val fb = params.fxFeedback.coerceIn(-0.75f, 0.75f)
-    val mix = params.fxMix.coerceIn(0f, 1f)
 
     return if (!params.fxIsPhaser) {
-      // Chorus: modulated delay 6ms .. 24ms
       val baseMs = 8f + lfo * (4f + depth * 14f)
       val delaySamples = (baseMs * 0.001f * sampleRate).coerceIn(4f, (maxDelay - 3).toFloat())
       var readPos = writeIdx - delaySamples
@@ -1210,7 +1271,6 @@ internal class ChorusPhaserDsp(private val sampleRate: Float) {
       writeIdx = (writeIdx + 1) % maxDelay
       (safeIn * (1f - mix * 0.5f) + delayed * mix).coerceIn(-1.5f, 1.5f)
     } else {
-      // 4-Stage All-Pass Phaser
       val fMin = 280f
       val fMax = 280f + depth * 3200f
       val sweepHz = fMin + (fMax - fMin) * lfo
@@ -1232,6 +1292,7 @@ internal class ChorusPhaserDsp(private val sampleRate: Float) {
 
 /**
  * Audacity-style 5-Band Graphic Equalizer (60Hz, 250Hz, 1kHz, 4kHz, 12kHz).
+ * Bypasses individual 0 dB bands for true bit-exact 0% change pass-through.
  */
 internal class GraphicEqDsp(sampleRate: Float) {
   private val b60 = BiquadDsp(sampleRate)
@@ -1267,11 +1328,11 @@ internal class GraphicEqDsp(sampleRate: Float) {
       prev12k = params.geq12kDb
       b12k.updateHighShelf(12000f, prev12k.coerceIn(-18f, 18f))
     }
-    var s = b60.processSample(input)
-    s = b250.processSample(s)
-    s = b1k.processSample(s)
-    s = b4k.processSample(s)
-    s = b12k.processSample(s)
+    var s = if (abs(params.geq60Db) >= 0.05f) b60.processSample(input) else input
+    if (abs(params.geq250Db) >= 0.05f) s = b250.processSample(s)
+    if (abs(params.geq1kDb) >= 0.05f) s = b1k.processSample(s)
+    if (abs(params.geq4kDb) >= 0.05f) s = b4k.processSample(s)
+    if (abs(params.geq12kDb) >= 0.05f) s = b12k.processSample(s)
     return s.coerceIn(-1.8f, 1.8f)
   }
 }
@@ -1283,6 +1344,8 @@ internal class TremoloDsp(private val sampleRate: Float) {
   private var phase = 0.0
 
   fun process(params: ModuleParams, input: Float, rateCv: Float = 0f): Float {
+    val depth = params.fxDepth.coerceIn(0f, 1f)
+    if (depth <= 0.002f) return input
     val rate = (params.fxRateHz * (1f + rateCv * 0.6f)).coerceIn(0.2f, 24f)
     phase = (phase + rate / sampleRate.toDouble()) % 1.0
     val p = phase.toFloat()
@@ -1295,9 +1358,193 @@ internal class TremoloDsp(private val sampleRate: Float) {
         WaveformType.PULSE -> if (p < 0.25f) 1f else -1f
       }
     val uni = 0.5f + 0.5f * lfoBipolar
-    val depth = params.fxDepth.coerceIn(0f, 1f)
     val gain = (1f - depth) + depth * uni
     return (input * gain).coerceIn(-1.6f, 1.6f)
+  }
+}
+
+/**
+ * True Stereo L/R Divider: scales Left (0..200%), Right (0..200%), and Mixed balance (0..100%)
+ * while exposing independent L OUT, R OUT, and stereo MIX OUT jacks.
+ */
+internal class StereoDividerDsp {
+  @JvmField var outL = 0f
+  @JvmField var outR = 0f
+  @JvmField var outMixL = 0f
+  @JvmField var outMixR = 0f
+
+  fun processFast(params: ModuleParams, inL: Float, inR: Float) {
+    val monoIn = if (inL == inR) inL else (inL + inR) * 0.5f
+    val lGain = params.stereoLeftGain.coerceIn(0f, 2f)
+    val rGain = params.stereoRightGain.coerceIn(0f, 2f)
+    val bal = params.stereoMixBalance.coerceIn(0f, 1f)
+    val panL = if (bal <= 0.5f) 1f else ((1f - bal) * 2f).coerceIn(0f, 1f)
+    val panR = if (bal >= 0.5f) 1f else (bal * 2f).coerceIn(0f, 1f)
+    outL = (inL * lGain).coerceIn(-2.0f, 2.0f)
+    outR = (inR * rGain).coerceIn(-2.0f, 2.0f)
+    outMixL = (monoIn * lGain * panL).coerceIn(-2.0f, 2.0f)
+    outMixR = (monoIn * rGain * panR).coerceIn(-2.0f, 2.0f)
+  }
+}
+
+/**
+ * Smoother (Vocal Isolator & Background Suppressor): isolates human vocal frequencies & formants
+ * and dynamically attenuates background music/noise down toward silence.
+ * Passes signal 0% changed when smootherStrength <= 0.002f.
+ */
+internal class SmootherDsp(private val sampleRate: Float) {
+  private val vocalHpf1 = BiquadDsp(sampleRate).apply { updateFilter(FilterMode.HIGH_PASS, 185f, 0.72f) }
+  private val vocalHpf2 = BiquadDsp(sampleRate).apply { updateFilter(FilterMode.HIGH_PASS, 220f, 0.72f) }
+  private val vocalLpf = BiquadDsp(sampleRate).apply { updateFilter(FilterMode.LOW_PASS, 4600f, 0.72f) }
+  private val formant1 = BiquadDsp(sampleRate).apply { updatePeaking(1050f, 1.3f, 4.5f) }
+  private val formant2 = BiquadDsp(sampleRate).apply { updatePeaking(2650f, 1.4f, 5.0f) }
+
+  private val bgLowLpf = BiquadDsp(sampleRate).apply { updateFilter(FilterMode.LOW_PASS, 165f, 0.707f) }
+  private val bgHighHpf = BiquadDsp(sampleRate).apply { updateFilter(FilterMode.HIGH_PASS, 5400f, 0.707f) }
+
+  private var vocalEnv = 0f
+  private var bgEnv = 0f
+  private var floorEnv = 0.002f
+  private var smoothGate = 1f
+  private var prevFocus = -1f
+  @JvmField @Volatile var suppressionNorm = 0f
+
+  fun process(params: ModuleParams, input: Float): Float {
+    val safeIn = if (input.isFinite()) input else 0f
+    val strength = params.smootherStrength.coerceIn(0f, 1f)
+    if (strength <= 0.002f) {
+      suppressionNorm = 0f
+      return safeIn
+    }
+
+    val focus = params.smootherVocalFocus.coerceIn(0f, 1f)
+    if (abs(focus - prevFocus) > 0.02f && formant1.shouldRefreshCoeffs()) {
+      prevFocus = focus
+      formant1.updatePeaking(1050f, 1.25f, focus * 5.5f)
+      formant2.updatePeaking(2650f, 1.35f, focus * 6.0f)
+      vocalLpf.updateFilter(FilterMode.LOW_PASS, 5600f - strength * 1400f, 0.75f)
+    }
+
+    val hp1 = vocalHpf1.processSample(safeIn)
+    val hp2 = vocalHpf2.processSample(hp1)
+    val bandBase = vocalLpf.processSample(hp2)
+    val vocalFocused = formant2.processSample(formant1.processSample(bandBase))
+
+    val bgLow = bgLowLpf.processSample(safeIn)
+    val bgHigh = bgHighHpf.processSample(safeIn)
+    val nonVocalMag = abs(bgLow) * 1.15f + abs(bgHigh) * 0.9f
+    val vocalMag = abs(vocalFocused)
+
+    val fastCoeff = 1f - exp(-1f / (0.006f * sampleRate))
+    val relCoeff = 1f - exp(-1f / (0.075f * sampleRate))
+    val floorCoeff = 1f - exp(-1f / (0.45f * sampleRate))
+
+    vocalEnv += (vocalMag - vocalEnv) * (if (vocalMag > vocalEnv) fastCoeff else relCoeff)
+    bgEnv += (nonVocalMag - bgEnv) * (if (nonVocalMag > bgEnv) fastCoeff else relCoeff)
+    floorEnv += (vocalMag - floorEnv) * (if (vocalMag < floorEnv) fastCoeff * 0.4f else floorCoeff)
+
+    val gateSens = params.smootherGate.coerceIn(0f, 1f)
+    val dominance = vocalEnv / (vocalEnv + bgEnv * (0.6f + strength * 1.4f) + 1e-5f)
+    val floorMargin = (vocalEnv / (floorEnv * (1.1f + gateSens * 2.2f) + 0.004f)).coerceIn(0f, 1.5f)
+    val targetGate = (dominance * floorMargin).coerceIn(0f, 1f)
+
+    // Higher strength pushes non-vocal suppression steeper toward complete silence (0f)
+    val shapedTarget = targetGate.pow(1f + strength * 2.6f)
+    val gateAtk = 1f - exp(-1f / (0.005f * sampleRate))
+    val gateRel = 1f - exp(-1f / (0.055f * sampleRate))
+    smoothGate += (shapedTarget - smoothGate) * (if (shapedTarget > smoothGate) gateAtk else gateRel)
+
+    val isolated = vocalFocused * smoothGate * (1f + focus * 0.25f)
+    suppressionNorm = (1f - smoothGate * strength).coerceIn(0f, 1f)
+    return (safeIn * (1f - strength) + isolated * strength).coerceIn(-1.5f, 1.5f)
+  }
+}
+
+/**
+ * Harmonic Prism Exciter: adds silky high-frequency air and warm sub-octave harmonics.
+ * Bypasses 100% unmodified when exciterAir == 0 and exciterSub == 0.
+ */
+internal class HarmonicExciterDsp(sampleRate: Float) {
+  private val airHpf = BiquadDsp(sampleRate).apply { updateFilter(FilterMode.HIGH_PASS, 2800f, 0.707f) }
+  private val subLpf = BiquadDsp(sampleRate).apply { updateFilter(FilterMode.LOW_PASS, 120f, 0.707f) }
+
+  fun process(params: ModuleParams, input: Float): Float {
+    val safeIn = if (input.isFinite()) input else 0f
+    val air = params.exciterAir.coerceIn(0f, 1f)
+    val sub = params.exciterSub.coerceIn(0f, 1f)
+    if (air <= 0.002f && sub <= 0.002f) return safeIn
+
+    val hi = airHpf.processSample(safeIn)
+    val hiHarm = (tanh((hi * 3.2).toDouble()).toFloat() + hi * hi * 0.45f) * air * 0.42f
+    val lo = subLpf.processSample(safeIn)
+    val loHarm = (tanh((lo * 2.4).toDouble()).toFloat() - lo * 0.2f) * sub * 0.48f
+    return (safeIn + hiHarm + loHarm).coerceIn(-1.6f, 1.6f)
+  }
+}
+
+/**
+ * Shimmer Cloud Reverb: octave-shifted ethereal reverb tail.
+ * Bypasses 100% unmodified when shimmerMix == 0.
+ */
+internal class ShimmerVerbDsp(sampleRate: Float) {
+  private val reverb = ReverbDsp(sampleRate)
+  private val shifter = PitchShifterDsp(sampleRate)
+  private var fbSample = 0f
+
+  fun process(params: ModuleParams, input: Float): Float {
+    val safeIn = if (input.isFinite()) input else 0f
+    val mix = params.shimmerMix.coerceIn(0f, 1f)
+    if (mix <= 0.002f) return safeIn
+
+    val tankIn = safeIn + fbSample * 0.32f
+    val verb = reverb.process(tankIn, params.reverbSize.coerceIn(0.3f, 1f), params.reverbDamping.coerceIn(0.1f, 0.85f), 1.0f)
+    val shimmered = shifter.shiftSample(verb, params.shimmerPitchSt.coerceIn(-12f, 24f))
+    fbSample = tanh(shimmered.toDouble()).toFloat()
+    val cloud = verb * 0.45f + shimmered * 0.75f
+    return (safeIn * (1f - mix * 0.45f) + cloud * mix).coerceIn(-1.6f, 1.6f)
+  }
+}
+
+/**
+ * 2-Way Nearfield Studio Monitor cabinet + ribbon tweeter/sub trim (0 dB = 0% change).
+ */
+internal class StudioMonitorDsp(sampleRate: Float) {
+  private val lowShelf = BiquadDsp(sampleRate)
+  private val airShelf = BiquadDsp(sampleRate)
+
+  fun process(params: ModuleParams, input: Float): Float {
+    val safeIn = if (input.isFinite()) input else 0f
+    val subDb = params.monitorSubDb.coerceIn(-12f, 12f)
+    val airDb = params.monitorTweeterDb.coerceIn(-12f, 12f)
+    if (abs(subDb) < 0.02f && abs(airDb) < 0.02f) return safeIn
+    if (lowShelf.shouldRefreshCoeffs()) {
+      lowShelf.updateLowShelf(params.cabResonanceHz.coerceIn(45f, 120f), subDb)
+      airShelf.updateHighShelf(6500f, airDb)
+    }
+    var s = if (abs(subDb) >= 0.02f) lowShelf.processSample(safeIn) else safeIn
+    if (abs(airDb) >= 0.02f) s = airShelf.processSample(s)
+    return s.coerceIn(-1.6f, 1.6f)
+  }
+}
+
+/**
+ * Planar / Ribbon High-Frequency Tweeter Driver.
+ */
+internal class TweeterRibbonDsp(sampleRate: Float) {
+  private val xoverHpf = BiquadDsp(sampleRate)
+  private val airShelf = BiquadDsp(sampleRate)
+
+  fun process(params: ModuleParams, input: Float): Float {
+    val safeIn = if (input.isFinite()) input else 0f
+    if (xoverHpf.shouldRefreshCoeffs()) {
+      xoverHpf.updateFilter(FilterMode.HIGH_PASS, params.cabResonanceHz.coerceIn(900f, 6000f), 0.72f)
+      airShelf.updateHighShelf(8000f, params.monitorTweeterDb.coerceIn(-12f, 12f))
+    }
+    var s = xoverHpf.processSample(safeIn)
+    if (abs(params.monitorTweeterDb) >= 0.02f) {
+      s = airShelf.processSample(s)
+    }
+    return s.coerceIn(-1.6f, 1.6f)
   }
 }
 

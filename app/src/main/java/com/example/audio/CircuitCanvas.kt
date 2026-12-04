@@ -76,6 +76,7 @@ import com.example.ui.theme.PhosphorCyan
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SignalMagenta
+import com.example.ui.theme.neuGlass
 import com.example.ui.theme.neuInset
 import com.example.ui.theme.neuRaised
 import kotlin.math.abs
@@ -611,20 +612,32 @@ private fun ModuleNodeCard(
         .height(totalH.dp)
         .testTag("module_node_${module.id}")
   ) {
-    // Tinted Soft White Neumorphic Hardware Block with single unified low-latency drag+tap gesture
+    // Tinted Soft White Neumorphic (or Frosted Glassmorphic) Hardware Block
+    val isGlass = CircuitGeometry.isGlassModule(module.type)
     Box(
       modifier =
         Modifier
           .fillMaxSize()
           .padding(horizontal = 6.dp)
-          .neuRaised(
-            cornerRadius = 14.dp,
-            elevation = if (isSelected) 6.dp else 4.dp,
-            surfaceColor = cardColor,
+          .then(
+            if (isGlass) {
+              Modifier.neuGlass(
+                cornerRadius = 14.dp,
+                elevation = if (isSelected) 7.dp else 5.dp,
+                tintColor = accent,
+                selected = isSelected,
+              )
+            } else {
+              Modifier.neuRaised(
+                cornerRadius = 14.dp,
+                elevation = if (isSelected) 6.dp else 4.dp,
+                surfaceColor = cardColor,
+              )
+            }
           )
           .then(
             if (isSelected) Modifier.border(1.8.dp, accent, RoundedCornerShape(14.dp))
-            else Modifier.border(0.8.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+            else Modifier.border(0.8.dp, accent.copy(alpha = if (isGlass) 0.38f else 0.25f), RoundedCornerShape(14.dp))
           )
           .clip(RoundedCornerShape(14.dp))
           .pointerInput(module.id) {
@@ -1334,6 +1347,57 @@ fun ComponentBadgeGlyph(type: ModuleType, accent: Color, modifier: Modifier = Mo
           lineTo(w * 0.92f, h * 0.5f)
         }
         drawPath(env, accent, style = stroke)
+      }
+      ModuleType.STEREO_DIVIDER -> {
+        // Stereo L/R split arcs + center dot
+        drawCircle(accent, radius = 2.2.dp.toPx(), center = Offset(w * 0.22f, h * 0.50f))
+        drawLine(accent, Offset(w * 0.22f, h * 0.50f), Offset(w * 0.84f, h * 0.24f), strokeWidth = sw)
+        drawLine(PhosphorCyan, Offset(w * 0.22f, h * 0.50f), Offset(w * 0.88f, h * 0.50f), strokeWidth = sw)
+        drawLine(SignalMagenta, Offset(w * 0.22f, h * 0.50f), Offset(w * 0.84f, h * 0.76f), strokeWidth = sw)
+      }
+      ModuleType.SMOOTHER -> {
+        // Focused vocal wave inside clean isolation frame
+        drawCircle(accent.copy(alpha = 0.20f), radius = w * 0.42f)
+        drawCircle(accent, radius = w * 0.42f, style = Stroke(1.2.dp.toPx()))
+        val vWave = Path().apply {
+          moveTo(w * 0.18f, h * 0.5f)
+          lineTo(w * 0.34f, h * 0.5f)
+          lineTo(w * 0.44f, h * 0.24f)
+          lineTo(w * 0.56f, h * 0.76f)
+          lineTo(w * 0.66f, h * 0.5f)
+          lineTo(w * 0.82f, h * 0.5f)
+        }
+        drawPath(vWave, accent, style = stroke)
+      }
+      ModuleType.HARMONIC_EXCITER -> {
+        // Prism triangle refracting air beam
+        val prism = Path().apply {
+          moveTo(w * 0.5f, h * 0.14f)
+          lineTo(w * 0.84f, h * 0.80f)
+          lineTo(w * 0.16f, h * 0.80f)
+          close()
+        }
+        drawPath(prism, accent.copy(alpha = 0.20f))
+        drawPath(prism, accent, style = stroke)
+      }
+      ModuleType.SHIMMER_VERB -> {
+        // Rising octave sparkle star/arcs
+        drawCircle(accent.copy(alpha = 0.22f), radius = w * 0.36f)
+        drawLine(accent, Offset(w * 0.5f, h * 0.14f), Offset(w * 0.5f, h * 0.86f), strokeWidth = sw)
+        drawLine(accent, Offset(w * 0.18f, h * 0.5f), Offset(w * 0.82f, h * 0.5f), strokeWidth = sw)
+        drawCircle(accent, radius = 2.0.dp.toPx(), center = Offset(w * 0.76f, h * 0.24f))
+      }
+      ModuleType.STUDIO_MONITOR -> {
+        drawRoundRect(accent, topLeft = Offset(w * 0.18f, h * 0.10f), size = Size(w * 0.64f, h * 0.80f), cornerRadius = CornerRadius(2.5.dp.toPx()), style = Stroke(1.3.dp.toPx()))
+        drawRoundRect(SignalAmber, topLeft = Offset(w * 0.34f, h * 0.20f), size = Size(w * 0.32f, h * 0.16f), cornerRadius = CornerRadius(1.dp.toPx()))
+        drawCircle(SignalAmber, radius = w * 0.20f, center = Offset(w * 0.50f, h * 0.62f), style = stroke)
+      }
+      ModuleType.TWEETER_RIBBON -> {
+        drawRoundRect(accent.copy(alpha = 0.18f), topLeft = Offset(w * 0.14f, h * 0.16f), size = Size(w * 0.72f, h * 0.68f), cornerRadius = CornerRadius(2.dp.toPx()))
+        drawRoundRect(accent, topLeft = Offset(w * 0.14f, h * 0.16f), size = Size(w * 0.72f, h * 0.68f), cornerRadius = CornerRadius(2.dp.toPx()), style = Stroke(1.3.dp.toPx()))
+        for (yf in listOf(0.34f, 0.50f, 0.66f)) {
+          drawLine(accent, Offset(w * 0.26f, h * yf), Offset(w * 0.74f, h * yf), strokeWidth = 1.4.dp.toPx())
+        }
       }
     }
   }

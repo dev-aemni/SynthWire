@@ -80,6 +80,8 @@ private val moduleCatalog =
     // Woofers, Subwoofers & Beat Visualizers
     ModuleCatalogEntry(ModuleType.WOOFER, "12\" Driver"),
     ModuleCatalogEntry(ModuleType.SUBWOOFER, "18\" Reflex Sub"),
+    ModuleCatalogEntry(ModuleType.STUDIO_MONITOR, "2-Way Reference"),
+    ModuleCatalogEntry(ModuleType.TWEETER_RIBBON, "Planar HF"),
     ModuleCatalogEntry(ModuleType.VISUALIZER, "0/0/0/1/1 Tower", VisualizerStyle.LED_5_VERT),
     ModuleCatalogEntry(ModuleType.VISUALIZER, "Horiz Beat Bar", VisualizerStyle.LED_HORIZ),
     ModuleCatalogEntry(ModuleType.VISUALIZER, "6-Band EQ", VisualizerStyle.SPECTRUM_BARS),
@@ -107,7 +109,11 @@ private val moduleCatalog =
     ModuleCatalogEntry(ModuleType.INDUCTOR, "1–500 mH"),
     ModuleCatalogEntry(ModuleType.NPN_TRANSISTOR, "C / B / E"),
     ModuleCatalogEntry(ModuleType.DIODE_CLIPPER, "Si/Ge/LED"),
-    // Studio FX (Audacity-style DSP Suite)
+    // Studio FX & Unique Glassmorphic Modules
+    ModuleCatalogEntry(ModuleType.STEREO_DIVIDER, "L/R Earbud Split"),
+    ModuleCatalogEntry(ModuleType.SMOOTHER, "Vocal Isolator"),
+    ModuleCatalogEntry(ModuleType.HARMONIC_EXCITER, "Glass Prism Air"),
+    ModuleCatalogEntry(ModuleType.SHIMMER_VERB, "Glass Octave Verb"),
     ModuleCatalogEntry(ModuleType.COMPRESSOR, "Audacity Comp"),
     ModuleCatalogEntry(ModuleType.GRAPHIC_EQ, "5-Band EQ"),
     ModuleCatalogEntry(ModuleType.LIMITER, "Peak Limiter"),
@@ -131,7 +137,7 @@ private val moduleCatalog =
     ModuleCatalogEntry(ModuleType.VOLUME_CONTROL, "In [Vol] Out"),
     ModuleCatalogEntry(ModuleType.MIXER, "2–6 Ch Mix"),
     ModuleCatalogEntry(ModuleType.SIGNAL_SPLITTER, "1→2 Divider"),
-    ModuleCatalogEntry(ModuleType.AUDIO_OUT, "Single Out"),
+    ModuleCatalogEntry(ModuleType.AUDIO_OUT, "Stereo L/R Out"),
   )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -159,7 +165,11 @@ fun AddModuleBottomSheet(
           moduleCatalog.filter { it.type.category == ModuleCategory.PASSIVE }
         CatalogFilterTab.STUDIO_FX ->
           moduleCatalog.filter {
-            it.type == ModuleType.COMPRESSOR ||
+            it.type == ModuleType.SMOOTHER ||
+              it.type == ModuleType.HARMONIC_EXCITER ||
+              it.type == ModuleType.SHIMMER_VERB ||
+              it.type == ModuleType.STEREO_DIVIDER ||
+              it.type == ModuleType.COMPRESSOR ||
               it.type == ModuleType.GRAPHIC_EQ ||
               it.type == ModuleType.LIMITER ||
               it.type == ModuleType.CHORUS_PHASER ||

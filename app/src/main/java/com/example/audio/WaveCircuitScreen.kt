@@ -432,6 +432,7 @@ fun WaveCircuitScreen() {
             onOpenCustomAmpMaker = { showCustomAmpMaker = true },
             onTriggerEnvelope = { viewModel.triggerEnvelope(selectedModule.id) },
             onDeleteModule = viewModel::deleteSelectedModule,
+            onDuplicateModule = { viewModel.duplicateModule(selectedModule.id) },
             onClose = { viewModel.selectModule(null) },
             telemetry = telemetry,
             onToggleFilePlaying = { playing ->
@@ -522,7 +523,7 @@ fun WaveCircuitScreen() {
       onDownloadWav = { fileName, durationSec ->
         exportingAudio = true
         scope.launch {
-          val wavBytes = withContext(Dispatchers.IO) { viewModel.renderWavExportBytes(durationSec) }
+          val wavBytes = withContext(Dispatchers.IO) { viewModel.renderStereoWavExportBytes(durationSec) }
           val savedName = AudioExporter.sanitizeWavFileName(fileName)
           val downloaded =
             withContext(Dispatchers.IO) {
@@ -541,7 +542,7 @@ fun WaveCircuitScreen() {
       onShareWav = { fileName, durationSec ->
         exportingAudio = true
         scope.launch {
-          val wavBytes = withContext(Dispatchers.IO) { viewModel.renderWavExportBytes(durationSec) }
+          val wavBytes = withContext(Dispatchers.IO) { viewModel.renderStereoWavExportBytes(durationSec) }
           val savedName = AudioExporter.sanitizeWavFileName(fileName)
           val shared = AudioExporter.shareWavFile(context, savedName, wavBytes)
           exportingAudio = false

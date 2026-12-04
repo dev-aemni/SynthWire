@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -65,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -80,8 +82,10 @@ import com.example.ui.theme.PhosphorCyan
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SignalMagenta
+import com.example.ui.theme.neuGlass
 import com.example.ui.theme.neuInset
 import com.example.ui.theme.neuRaised
+import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -153,6 +157,7 @@ fun ModuleInspectorPanel(
   onOpenCustomAmpMaker: () -> Unit = {},
   onTriggerEnvelope: () -> Unit,
   onDeleteModule: () -> Unit,
+  onDuplicateModule: () -> Unit = {},
   onClose: () -> Unit,
   modifier: Modifier = Modifier,
   telemetry: AudioTelemetry = AudioTelemetry(),
@@ -161,6 +166,7 @@ fun ModuleInspectorPanel(
 ) {
   val accent = CircuitGeometry.accentColorFor(module)
   val surface = CircuitGeometry.cardSurfaceColorFor(module, selected = true)
+  val isGlass = CircuitGeometry.isGlassModule(module.type)
   val p = module.params
   var expanded by remember(module.id) { mutableStateOf(false) }
 
@@ -168,11 +174,17 @@ fun ModuleInspectorPanel(
     modifier =
       modifier
         .fillMaxWidth()
-        .neuRaised(cornerRadius = 20.dp, elevation = 5.dp, surfaceColor = surface)
+        .then(
+          if (isGlass) {
+            Modifier.neuGlass(cornerRadius = 20.dp, elevation = 6.dp, tintColor = accent, selected = true)
+          } else {
+            Modifier.neuRaised(cornerRadius = 20.dp, elevation = 5.dp, surfaceColor = surface)
+          }
+        )
         .border(1.dp, accent.copy(alpha = 0.48f), RoundedCornerShape(20.dp)),
   ) {
     Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-      // Inspector Header with matching Component Glyph & Expand Toggle
+      // Inspector Header with matching Component Glyph, Expand, Duplicate, Delete, Close
       Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth(),
@@ -196,6 +208,14 @@ fun ModuleInspectorPanel(
             contentDescription = if (expanded) "Collapse Inspector" else "Expand Inspector",
             tint = InkSecondary,
           )
+        }
+        if (!module.type.isSingleton) {
+          IconButton(
+            onClick = onDuplicateModule,
+            modifier = Modifier.size(48.dp).testTag("duplicate_module_button"),
+          ) {
+            Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate Part", tint = accent)
+          }
         }
         if (canDeleteModule) {
           IconButton(
@@ -240,6 +260,8 @@ fun ModuleInspectorPanel(
 
           ModuleType.WOOFER,
           ModuleType.SUBWOOFER,
+          ModuleType.STUDIO_MONITOR,
+          ModuleType.TWEETER_RIBBON,
           ModuleType.VISUALIZER ->
             SpeakerAndVisualizerInspectorSection(
               type = module.type,
@@ -316,11 +338,16 @@ fun ModuleInspectorPanel(
           ModuleType.CHORUS_PHASER,
           ModuleType.GRAPHIC_EQ,
           ModuleType.LIMITER,
-          ModuleType.TREMOLO ->
+          ModuleType.TREMOLO,
+          ModuleType.STEREO_DIVIDER,
+          ModuleType.SMOOTHER,
+          ModuleType.HARMONIC_EXCITER,
+          ModuleType.SHIMMER_VERB ->
             SynthAndEffectInspectorSection(
               module = module,
               p = p,
               accent = accent,
+              telemetry = telemetry,
               onUpdateParams = onUpdateParams,
               onSetMixerChannels = onSetMixerChannels,
               onTriggerEnvelope = onTriggerEnvelope,
@@ -346,6 +373,46 @@ private fun AmplifierInspectorSection(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
+        val isZeroPass =
+          p.ampVoicing == AmpVoicing.STUDIO &&
+            p.ampPitchSemitones == 0f &&
+            abs(p.ampSpeed - 1f) < 0.01f &&
+            p.ampBassDb == 0f &&
+            p.ampMidDb == 0f &&
+            p.ampTrebleDb == 0f &&
+            abs(p.driveGain - 1f) < 0.02f &&
+            abs(p.ampCh1Gain - 1f) < 0.02f &&
+            abs(p.ampMasterVol - 1f) < 0.02f &&
+            p.reverbMix == 0f
+        FilterChip(
+          selected = isZeroPass,
+          onClick = {
+            onUpdateParams {
+              it.copy(
+                ampVoicing = AmpVoicing.STUDIO,
+                ampPitchSemitones = 0f,
+                ampSpeed = 1f,
+                ampBassDb = 0f,
+                ampMidDb = 0f,
+                ampTrebleDb = 0f,
+                driveGain = 1f,
+                ampCh1Gain = 1f,
+                ampCh2Gain = 1f,
+                ampAuxGain = 1f,
+                ampMasterVol = 1f,
+                reverbMix = 0f,
+              )
+            }
+          },
+          leadingIcon = { Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(15.dp)) },
+          label = { Text("0% Pass (Unity)", style = MaterialTheme.typography.labelSmall) },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = SignalEmerald.copy(alpha = 0.20f),
+              selectedLabelColor = SignalEmerald,
+            ),
+          modifier = Modifier.testTag("amp_zero_pass_chip"),
+        )
         AmpVoicing.entries.forEach { v ->
           FilterChip(
             selected = p.ampVoicing == v,
@@ -974,6 +1041,72 @@ private fun SpeakerAndVisualizerInspectorSection(
           ) {
             Icon(Icons.Rounded.Add, contentDescription = "More LEDs", tint = accent)
           }
+        }
+      }
+    }
+
+    ModuleType.STUDIO_MONITOR -> {
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        FilterChip(
+          selected = abs(p.monitorTweeterDb) < 0.05f && abs(p.monitorSubDb) < 0.05f,
+          onClick = { onUpdateParams { it.copy(monitorTweeterDb = 0f, monitorSubDb = 0f) } },
+          label = { Text("0 dB Flat Reference", style = MaterialTheme.typography.labelSmall) },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = SignalEmerald.copy(alpha = 0.20f),
+              selectedLabelColor = SignalEmerald,
+            ),
+        )
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "AMT Tweeter Trim",
+            valueText = "${if (p.monitorTweeterDb >= 0) "+" else ""}${"%.1f".format(p.monitorTweeterDb)} dB",
+            value = p.monitorTweeterDb,
+            range = -12f..12f,
+            accent = SignalAmber,
+            testTag = "slider_monitor_tweeter",
+          ) { v -> onUpdateParams { it.copy(monitorTweeterDb = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Sub / LF Trim",
+            valueText = "${if (p.monitorSubDb >= 0) "+" else ""}${"%.1f".format(p.monitorSubDb)} dB",
+            value = p.monitorSubDb,
+            range = -12f..12f,
+            accent = accent,
+            testTag = "slider_monitor_sub",
+          ) { v -> onUpdateParams { it.copy(monitorSubDb = v) } }
+        }
+      }
+    }
+
+    ModuleType.TWEETER_RIBBON -> {
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          LogParamSlider(
+            label = "Ribbon Crossover HPF",
+            currentVal = p.cabResonanceHz.coerceIn(900f, 6000f),
+            minVal = 900f,
+            maxVal = 6000f,
+            valueText = "${p.cabResonanceHz.coerceIn(900f, 6000f).toInt()} Hz",
+            accent = accent,
+            testTag = "slider_ribbon_xover",
+          ) { v -> onUpdateParams { it.copy(cabResonanceHz = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Ribbon Air",
+            valueText = "${if (p.monitorTweeterDb >= 0) "+" else ""}${"%.1f".format(p.monitorTweeterDb)} dB",
+            value = p.monitorTweeterDb,
+            range = -12f..12f,
+            accent = PhosphorCyan,
+            testTag = "slider_ribbon_air",
+          ) { v -> onUpdateParams { it.copy(monitorTweeterDb = v) } }
         }
       }
     }
@@ -1707,11 +1840,13 @@ private fun SourceIoInspectorSection(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SynthAndEffectInspectorSection(
   module: SynthModule,
   p: ModuleParams,
   accent: Color,
+  telemetry: AudioTelemetry,
   onUpdateParams: ((ModuleParams) -> ModuleParams) -> Unit,
   onSetMixerChannels: (Int) -> Unit,
   onTriggerEnvelope: () -> Unit,
@@ -2581,6 +2716,259 @@ private fun SynthAndEffectInspectorSection(
             accent = SignalAmber,
             testTag = "slider_tremolo_depth",
           ) { v -> onUpdateParams { it.copy(fxDepth = v) } }
+        }
+      }
+    }
+
+    ModuleType.STEREO_DIVIDER -> {
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        FilterChip(
+          selected = abs(p.stereoLeftGain - 1f) < 0.02f && abs(p.stereoRightGain - 1f) < 0.02f && abs(p.stereoMixBalance - 0.5f) < 0.02f,
+          onClick = {
+            onUpdateParams { it.copy(stereoLeftGain = 1f, stereoRightGain = 1f, stereoMixBalance = 0.5f) }
+          },
+          label = { Text("100% Center", style = MaterialTheme.typography.labelSmall) },
+          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accent.copy(alpha = 0.20f), selectedLabelColor = accent),
+          modifier = Modifier.testTag("stereo_preset_center"),
+        )
+        FilterChip(
+          selected = p.stereoLeftGain >= 1.9f && p.stereoRightGain <= 0.02f,
+          onClick = {
+            onUpdateParams { it.copy(stereoLeftGain = 2.0f, stereoRightGain = 0.0f, stereoMixBalance = 0.5f) }
+          },
+          label = { Text("Left Ear Only (200%/0%)", style = MaterialTheme.typography.labelSmall) },
+          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = PhosphorCyan.copy(alpha = 0.22f), selectedLabelColor = PhosphorCyan),
+          modifier = Modifier.testTag("stereo_preset_left_only"),
+        )
+        FilterChip(
+          selected = p.stereoRightGain >= 1.9f && p.stereoLeftGain <= 0.02f,
+          onClick = {
+            onUpdateParams { it.copy(stereoLeftGain = 0.0f, stereoRightGain = 2.0f, stereoMixBalance = 0.5f) }
+          },
+          label = { Text("Right Ear Only (0%/200%)", style = MaterialTheme.typography.labelSmall) },
+          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SignalMagenta.copy(alpha = 0.22f), selectedLabelColor = SignalMagenta),
+          modifier = Modifier.testTag("stereo_preset_right_only"),
+        )
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Left (L)",
+            valueText = "${(p.stereoLeftGain * 100).toInt()}%",
+            value = p.stereoLeftGain,
+            range = 0f..2f,
+            accent = PhosphorCyan,
+            testTag = "slider_stereo_l",
+          ) { v -> onUpdateParams { it.copy(stereoLeftGain = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Right (R)",
+            valueText = "${(p.stereoRightGain * 100).toInt()}%",
+            value = p.stereoRightGain,
+            range = 0f..2f,
+            accent = SignalMagenta,
+            testTag = "slider_stereo_r",
+          ) { v -> onUpdateParams { it.copy(stereoRightGain = v) } }
+        }
+      }
+      ParamSlider(
+        label = "Mixed Balance (L ↔ R)",
+        valueText = "${(p.stereoMixBalance * 100).toInt()}%",
+        value = p.stereoMixBalance,
+        range = 0f..1f,
+        accent = accent,
+        testTag = "slider_stereo_mix",
+      ) { v -> onUpdateParams { it.copy(stereoMixBalance = v) } }
+    }
+
+    ModuleType.SMOOTHER -> {
+      val supNorm = (telemetry.moduleMeters[module.id] ?: 0f).coerceIn(0f, 1f)
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        FilterChip(
+          selected = p.smootherStrength <= 0.01f,
+          onClick = { onUpdateParams { it.copy(smootherStrength = 0f) } },
+          label = { Text("0% Off (Bypass)", style = MaterialTheme.typography.labelSmall) },
+          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SignalEmerald.copy(alpha = 0.2f), selectedLabelColor = SignalEmerald),
+          modifier = Modifier.testTag("smoother_preset_off"),
+        )
+        FilterChip(
+          selected = p.smootherStrength in 0.45f..0.65f,
+          onClick = { onUpdateParams { it.copy(smootherStrength = 0.55f, smootherVocalFocus = 0.55f, smootherGate = 0.35f) } },
+          label = { Text("Clean Room", style = MaterialTheme.typography.labelSmall) },
+          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accent.copy(alpha = 0.2f), selectedLabelColor = accent),
+        )
+        FilterChip(
+          selected = p.smootherStrength in 0.72f..0.88f,
+          onClick = { onUpdateParams { it.copy(smootherStrength = 0.80f, smootherVocalFocus = 0.70f, smootherGate = 0.55f) } },
+          label = { Text("Vocal Focus", style = MaterialTheme.typography.labelSmall) },
+          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accent.copy(alpha = 0.2f), selectedLabelColor = accent),
+        )
+        FilterChip(
+          selected = p.smootherStrength >= 0.94f,
+          onClick = { onUpdateParams { it.copy(smootherStrength = 1.0f, smootherVocalFocus = 0.85f, smootherGate = 0.78f) } },
+          label = { Text("Max Acapella", style = MaterialTheme.typography.labelSmall) },
+          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SignalAmber.copy(alpha = 0.2f), selectedLabelColor = SignalAmber),
+          modifier = Modifier.testTag("smoother_preset_max"),
+        )
+      }
+      // Live Background Suppression Bar
+      Column(
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .neuInset(cornerRadius = 10.dp, fillColor = LabInset)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+      ) {
+        Row(
+          horizontalArrangement = Arrangement.SpaceBetween,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text("BG Music Suppression", style = MaterialTheme.typography.labelSmall, color = InkSecondary)
+          Text(
+            text = if (p.smootherStrength <= 0.002f) "0% (Bypass)" else "-${(supNorm * p.smootherStrength * 100).toInt()}%",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = accent,
+          )
+        }
+        Box(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .height(6.dp)
+              .clip(RoundedCornerShape(3.dp))
+              .background(LabSurfaceBorder),
+        ) {
+          Box(
+            modifier =
+              Modifier
+                .fillMaxWidth(fraction = if (p.smootherStrength <= 0.002f) 0f else (supNorm * p.smootherStrength).coerceIn(0f, 1f))
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(accent),
+          )
+        }
+      }
+      ParamSlider(
+        label = "BG Suppress Strength",
+        valueText = "${(p.smootherStrength * 100).toInt()}%",
+        value = p.smootherStrength,
+        range = 0f..1f,
+        accent = accent,
+        testTag = "slider_smoother_strength",
+      ) { v -> onUpdateParams { it.copy(smootherStrength = v) } }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Vocal Focus",
+            valueText = "${(p.smootherVocalFocus * 100).toInt()}%",
+            value = p.smootherVocalFocus,
+            range = 0f..1f,
+            accent = PhosphorCyan,
+            testTag = "slider_smoother_focus",
+          ) { v -> onUpdateParams { it.copy(smootherVocalFocus = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Clarity Gate",
+            valueText = "${(p.smootherGate * 100).toInt()}%",
+            value = p.smootherGate,
+            range = 0f..1f,
+            accent = SignalAmber,
+            testTag = "slider_smoother_gate",
+          ) { v -> onUpdateParams { it.copy(smootherGate = v) } }
+        }
+      }
+    }
+
+    ModuleType.HARMONIC_EXCITER -> {
+      FilterChip(
+        selected = p.exciterAir <= 0.002f && p.exciterSub <= 0.002f,
+        onClick = { onUpdateParams { it.copy(exciterAir = 0f, exciterSub = 0f) } },
+        label = { Text("0% Bypass", style = MaterialTheme.typography.labelSmall) },
+        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SignalEmerald.copy(alpha = 0.2f), selectedLabelColor = SignalEmerald),
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Air Sparkle",
+            valueText = "${(p.exciterAir * 100).toInt()}%",
+            value = p.exciterAir,
+            range = 0f..1f,
+            accent = accent,
+            testTag = "slider_exciter_air",
+          ) { v -> onUpdateParams { it.copy(exciterAir = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Sub Harmonics",
+            valueText = "${(p.exciterSub * 100).toInt()}%",
+            value = p.exciterSub,
+            range = 0f..1f,
+            accent = PhosphorCyan,
+            testTag = "slider_exciter_sub",
+          ) { v -> onUpdateParams { it.copy(exciterSub = v) } }
+        }
+      }
+    }
+
+    ModuleType.SHIMMER_VERB -> {
+      FilterChip(
+        selected = p.shimmerMix <= 0.002f,
+        onClick = { onUpdateParams { it.copy(shimmerMix = 0f) } },
+        label = { Text("0% Off (Bypass)", style = MaterialTheme.typography.labelSmall) },
+        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SignalEmerald.copy(alpha = 0.2f), selectedLabelColor = SignalEmerald),
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Shimmer Mix",
+            valueText = "${(p.shimmerMix * 100).toInt()}%",
+            value = p.shimmerMix,
+            range = 0f..1f,
+            accent = accent,
+            testTag = "slider_shimmer_mix",
+          ) { v -> onUpdateParams { it.copy(shimmerMix = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          val st = p.shimmerPitchSt.roundToInt()
+          ParamSlider(
+            label = "Octave Pitch",
+            valueText = if (st > 0) "+$st st" else "$st st",
+            value = p.shimmerPitchSt,
+            range = -12f..24f,
+            accent = PhosphorCyan,
+            testTag = "slider_shimmer_pitch",
+          ) { v -> onUpdateParams { it.copy(shimmerPitchSt = v.roundToInt().toFloat()) } }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Cloud Size",
+            valueText = "${(p.reverbSize * 100).toInt()}%",
+            value = p.reverbSize,
+            range = 0.3f..1f,
+            accent = accent,
+            testTag = "slider_shimmer_size",
+          ) { v -> onUpdateParams { it.copy(reverbSize = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Tone Damp",
+            valueText = "${(p.reverbDamping * 100).toInt()}%",
+            value = p.reverbDamping,
+            range = 0.1f..0.85f,
+            accent = SignalAmber,
+            testTag = "slider_shimmer_damp",
+          ) { v -> onUpdateParams { it.copy(reverbDamping = v) } }
         }
       }
     }

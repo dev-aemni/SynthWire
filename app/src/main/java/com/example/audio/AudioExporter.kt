@@ -60,6 +60,57 @@ object AudioExporter {
     return out.toByteArray()
   }
 
+  fun encodePcm16StereoWav(
+    leftSamples: FloatArray,
+    rightSamples: FloatArray,
+    sampleRate: Int = AudioCircuitEngine.SAMPLE_RATE,
+  ): ByteArray {
+    val frameCount = minOf(leftSamples.size, rightSamples.size)
+    val numChannels = 2
+    val bitsPerSample = 16
+    val dataSize = frameCount * numChannels * 2
+    val chunkSize = 36 + dataSize
+    val byteRate = sampleRate * numChannels * (bitsPerSample / 8)
+    val blockAlign = numChannels * (bitsPerSample / 8)
+
+    val out = ByteArrayOutputStream(44 + dataSize)
+    fun writeAscii(text: String) {
+      out.write(text.toByteArray(Charsets.US_ASCII))
+    }
+    fun writeIntLE(v: Int) {
+      out.write(v and 0xFF)
+      out.write((v ushr 8) and 0xFF)
+      out.write((v ushr 16) and 0xFF)
+      out.write((v ushr 24) and 0xFF)
+    }
+    fun writeShortLE(v: Int) {
+      out.write(v and 0xFF)
+      out.write((v ushr 8) and 0xFF)
+    }
+
+    writeAscii("RIFF")
+    writeIntLE(chunkSize)
+    writeAscii("WAVE")
+    writeAscii("fmt ")
+    writeIntLE(16)
+    writeShortLE(1)
+    writeShortLE(numChannels)
+    writeIntLE(sampleRate)
+    writeIntLE(byteRate)
+    writeShortLE(blockAlign)
+    writeShortLE(bitsPerSample)
+    writeAscii("data")
+    writeIntLE(dataSize)
+
+    for (i in 0 until frameCount) {
+      val lPcm = (leftSamples[i].coerceIn(-1f, 1f) * 32767f).roundToInt().coerceIn(-32768, 32767)
+      val rPcm = (rightSamples[i].coerceIn(-1f, 1f) * 32767f).roundToInt().coerceIn(-32768, 32767)
+      writeShortLE(lPcm)
+      writeShortLE(rPcm)
+    }
+    return out.toByteArray()
+  }
+
   fun sanitizeWavFileName(rawName: String): String {
     val base = rawName.trim().replace(Regex("[/\\\\:*?\"<>|\\n\\r\\t]+"), "_").trim('_', ' ')
     val clean = base.ifBlank { "wavecircuit_output" }

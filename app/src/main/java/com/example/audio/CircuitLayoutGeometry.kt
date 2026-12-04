@@ -20,9 +20,23 @@ object CircuitGeometry {
   const val PORT_ROW_HEIGHT_DP = 27f
   const val BOTTOM_PAD_DP = 10f
 
+  fun isGlassModule(type: ModuleType): Boolean =
+    when (type) {
+      ModuleType.STEREO_DIVIDER,
+      ModuleType.SMOOTHER,
+      ModuleType.HARMONIC_EXCITER,
+      ModuleType.SHIMMER_VERB,
+      ModuleType.VISUALIZER -> true
+      else -> false
+    }
+
   fun nodeWidthDp(module: SynthModule): Float =
     when (module.type) {
-      ModuleType.AMPLIFIER_MACHINE, ModuleType.CUSTOM_AMP, ModuleType.SUBWOOFER -> AMP_WIDTH_DP
+      ModuleType.AMPLIFIER_MACHINE,
+      ModuleType.CUSTOM_AMP,
+      ModuleType.SUBWOOFER,
+      ModuleType.STUDIO_MONITOR,
+      ModuleType.STEREO_DIVIDER -> AMP_WIDTH_DP
       else -> NODE_WIDTH_DP
     }
 
@@ -30,7 +44,11 @@ object CircuitGeometry {
     when (module.type) {
       ModuleType.WOOFER -> 102f
       ModuleType.SUBWOOFER -> 122f
+      ModuleType.STUDIO_MONITOR -> 118f
+      ModuleType.TWEETER_RIBBON -> 78f
       ModuleType.AUDIO_OUT -> 78f
+      ModuleType.STEREO_DIVIDER -> 68f
+      ModuleType.SMOOTHER -> 64f
       ModuleType.AMPLIFIER_MACHINE -> 64f
       ModuleType.CLASS_A_AMP,
       ModuleType.CLASS_D_AMP,
@@ -38,6 +56,8 @@ object CircuitGeometry {
       ModuleType.BRIDGE_AMP,
       ModuleType.CUSTOM_AMP -> 58f
       ModuleType.GRAPHIC_EQ -> 58f
+      ModuleType.HARMONIC_EXCITER,
+      ModuleType.SHIMMER_VERB,
       ModuleType.POTENTIOMETER,
       ModuleType.VOLUME_CONTROL,
       ModuleType.REVERB,
@@ -166,6 +186,12 @@ object CircuitGeometry {
       ModuleType.GRAPHIC_EQ -> Color(0xFF059669)
       ModuleType.LIMITER -> Color(0xFFE11D48)
       ModuleType.TREMOLO -> Color(0xFFD97706)
+      ModuleType.STEREO_DIVIDER -> Color(0xFF0284C7)   // Stereo Cyan-Blue
+      ModuleType.SMOOTHER -> Color(0xFF14B8A6)         // Glass Vocal Teal
+      ModuleType.HARMONIC_EXCITER -> Color(0xFFD946EF) // Harmonic Prism Magenta
+      ModuleType.SHIMMER_VERB -> Color(0xFF6366F1)     // Celestial Indigo
+      ModuleType.STUDIO_MONITOR -> Color(0xFF334155)   // Studio Slate
+      ModuleType.TWEETER_RIBBON -> Color(0xFF0EA5E9)   // Ribbon Titanium
     }
 
   fun cardSurfaceColorFor(module: SynthModule, selected: Boolean): Color {
@@ -209,6 +235,11 @@ object CircuitGeometry {
         ModuleType.INDUCTOR, ModuleType.NPN_TRANSISTOR, ModuleType.FILTER, ModuleType.DELAY, ModuleType.REVERB -> Color(0xFFF1ECF9)
         ModuleType.SPEAKER_CAB -> Color(0xFFECEEFB)
         ModuleType.MIXER, ModuleType.VOLUME_CONTROL -> Color(0xFFE8F4F6)
+        ModuleType.STEREO_DIVIDER, ModuleType.TWEETER_RIBBON -> Color(0xFFE5F3FB)
+        ModuleType.SMOOTHER -> Color(0xFFE3F7F4)
+        ModuleType.HARMONIC_EXCITER -> Color(0xFFF9EAFD)
+        ModuleType.SHIMMER_VERB -> Color(0xFFEBEBFF)
+        ModuleType.STUDIO_MONITOR -> Color(0xFFE9EEF4)
       }
     return if (selected) blendHighlight(base) else base
   }
@@ -335,5 +366,11 @@ fun formatModuleSummary(module: SynthModule): String {
     ModuleType.GRAPHIC_EQ -> "${p.geq60Db.toInt()}/${p.geq250Db.toInt()}/${p.geq1kDb.toInt()}/${p.geq4kDb.toInt()}/${p.geq12kDb.toInt()} dB"
     ModuleType.LIMITER -> "Ceil ${p.limiterCeilingDb.toInt()}dB • +${p.limiterDriveDb.toInt()}dB"
     ModuleType.TREMOLO -> "${p.waveform.label} • ${"%.1f".format(p.fxRateHz)}Hz ${(p.fxDepth * 100).toInt()}%"
+    ModuleType.STEREO_DIVIDER -> "L:${(p.stereoLeftGain * 100).toInt()}% R:${(p.stereoRightGain * 100).toInt()}% M:${(p.stereoMixBalance * 100).toInt()}%"
+    ModuleType.SMOOTHER -> "Vocal ${(p.smootherStrength * 100).toInt()}% Keep"
+    ModuleType.HARMONIC_EXCITER -> "Air ${(p.exciterAir * 100).toInt()}% • Sub ${(p.exciterSub * 100).toInt()}%"
+    ModuleType.SHIMMER_VERB -> "Shimmer ${(p.shimmerMix * 100).toInt()}% • +${p.shimmerPitchSt.toInt()}st"
+    ModuleType.STUDIO_MONITOR -> "2-Way • Hi ${if (p.monitorTweeterDb >= 0) "+" else ""}${"%.1f".format(p.monitorTweeterDb)} Sub ${if (p.monitorSubDb >= 0) "+" else ""}${"%.1f".format(p.monitorSubDb)}"
+    ModuleType.TWEETER_RIBBON -> "Ribbon HF • Air ${if (p.monitorTweeterDb >= 0) "+" else ""}${"%.1f".format(p.monitorTweeterDb)}dB"
   }
 }

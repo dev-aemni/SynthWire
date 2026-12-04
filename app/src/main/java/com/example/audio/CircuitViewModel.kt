@@ -688,7 +688,10 @@ class CircuitViewModel(
     val outConnected =
       state.modules.any { outMod ->
         outMod.type == ModuleType.AUDIO_OUT &&
-          state.wires.any { w -> w.toModuleId == outMod.id && w.toPortId == "in" }
+          state.wires.any { w ->
+            w.toModuleId == outMod.id &&
+              (w.toPortId == "in" || w.toPortId == "in_l" || w.toPortId == "in_r")
+          }
       }
     if (next) {
       engine.start()
@@ -1009,6 +1012,42 @@ class CircuitViewModel(
     }
   }
 
+  fun duplicateModule(moduleId: String) {
+    val state = _uiState.value
+    val src = state.modules.find { it.id == moduleId } ?: return
+    if (src.type.isSingleton) {
+      _uiState.update { it.copy(statusHint = "${src.type.title} is a singleton terminal") }
+      return
+    }
+    pushUndoSnapshot(state)
+    val prefix =
+      src.type.shortTag.lowercase().replace("-", "").replace(":", "").replace("/", "")
+    val newId = "${prefix}_${UUID.randomUUID().toString().take(6)}"
+    val cloned =
+      src.copy(
+        id = newId,
+        x = (src.x + 42f).coerceIn(-600f, 2400f),
+        y = (src.y + 42f).coerceIn(-400f, 1600f),
+      )
+    val srcBuf = engine.getAudioFileBuffer(src.id)
+    if (srcBuf != null) {
+      engine.setAudioFileBuffer(newId, srcBuf.copyOf())
+    }
+    val updatedModules = state.modules + cloned
+    engine.updateCircuit(updatedModules, state.wires)
+    _uiState.update {
+      it.copy(
+        modules = updatedModules,
+        selectedModuleId = newId,
+        selectedWireId = null,
+        hasUnsavedChanges = true,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+        statusHint = "Duplicated ${src.displayTitle()}",
+      )
+    }
+  }
+
   fun deleteSelectedModule() {
     val targetId = _uiState.value.selectedModuleId ?: return
     val module = _uiState.value.modules.find { it.id == targetId } ?: return
@@ -1071,6 +1110,12 @@ class CircuitViewModel(
     val state = _uiState.value
     val samples = engine.renderOfflineWavSamples(state.modules, state.wires, durationSec)
     return AudioExporter.encodePcm16Wav(samples)
+  }
+
+  fun renderStereoWavExportBytes(durationSec: Float): ByteArray {
+    val state = _uiState.value
+    val (left, right) = engine.renderOfflineStereoWavSamples(state.modules, state.wires, durationSec)
+    return AudioExporter.encodePcm16StereoWav(left, right)
   }
 
   fun onPortTapped(port: PortRef) {
@@ -1248,6 +1293,18 @@ class CircuitViewModel(
                 geq1kDb = next.geq1kDb.coerceIn(-18f, 18f),
                 geq4kDb = next.geq4kDb.coerceIn(-18f, 18f),
                 geq12kDb = next.geq12kDb.coerceIn(-18f, 18f),
+                stereoLeftGain = next.stereoLeftGain.coerceIn(0f, 2.0f),
+                stereoRightGain = next.stereoRightGain.coerceIn(0f, 2.0f),
+                stereoMixBalance = next.stereoMixBalance.coerceIn(0f, 1.0f),
+                smootherStrength = next.smootherStrength.coerceIn(0f, 1.0f),
+                smootherVocalFocus = next.smootherVocalFocus.coerceIn(0f, 1.0f),
+                smootherGate = next.smootherGate.coerceIn(0f, 1.0f),
+                exciterAir = next.exciterAir.coerceIn(0f, 1.0f),
+                exciterSub = next.exciterSub.coerceIn(0f, 1.0f),
+                shimmerMix = next.shimmerMix.coerceIn(0f, 1.0f),
+                shimmerPitchSt = next.shimmerPitchSt.coerceIn(-12f, 24f),
+                monitorTweeterDb = next.monitorTweeterDb.coerceIn(-12f, 12f),
+                monitorSubDb = next.monitorSubDb.coerceIn(-12f, 12f),
               )
             m.copy(params = clamped)
           } else {
