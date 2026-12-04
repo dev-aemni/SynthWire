@@ -197,6 +197,7 @@ fun WaveCircuitScreen() {
         onRemoveWire = viewModel::removeWire,
         onTriggerEnvelope = viewModel::triggerEnvelope,
         onCycleSwitch = viewModel::cycleSwitchMode,
+        onToggleFilePlaying = viewModel::setAudioFilePlaying,
         onReplaceWire = viewModel::replaceWire,
         modifier = Modifier.fillMaxSize().testTag("circuit_canvas"),
       )
@@ -408,7 +409,7 @@ fun WaveCircuitScreen() {
             module = selectedModule,
             canDeleteModule = canDelete,
             micPermissionGranted = uiState.micPermissionGranted,
-            decodingFile = uiState.decodingFile,
+            decodingFile = selectedModule.id in uiState.decodingModuleIds,
             onRequestMicPermission = {
               micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             },

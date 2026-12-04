@@ -73,6 +73,10 @@ object CircuitGeometry {
         } else {
           68f
         }
+      ModuleType.SPEAKER_CAB -> 84f
+      ModuleType.AUDIO_FILE -> 52f
+      ModuleType.AUDIO_IN ->
+        if (module.params.inputSource == InputSourceMode.AUDIO_FILE) 52f else 0f
       ModuleType.LED_DIODE, ModuleType.SWITCH_SPDT -> 32f
       else -> 0f
     }

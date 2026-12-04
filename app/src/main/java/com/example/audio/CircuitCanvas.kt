@@ -108,6 +108,7 @@ fun CircuitCanvas(
   onTriggerEnvelope: (String) -> Unit,
   onCycleSwitch: (String) -> Unit,
   modifier: Modifier = Modifier,
+  onToggleFilePlaying: (String, Boolean) -> Unit = { _, _ -> },
   onReplaceWire: (String, PortRef, PortRef) -> Unit = { _, outP, inP -> onConnectPorts(outP, inP) },
 ) {
   val density = LocalDensity.current.density
@@ -236,6 +237,7 @@ fun CircuitCanvas(
           module = module,
           telemetryFlow = telemetryFlow,
           isSelected = isSelected,
+          isDecoding = module.id in uiState.decodingModuleIds,
           pendingPort = uiState.pendingPort,
           connectedPorts = connectedPorts,
           snappedPortId =
@@ -282,6 +284,7 @@ fun CircuitCanvas(
           onCancelPortDrag = { dragWire = null },
           onQuickTrigger = { onTriggerEnvelope(module.id) },
           onCycleSwitch = { onCycleSwitch(module.id) },
+          onToggleFilePlaying = { playing -> onToggleFilePlaying(module.id, playing) },
         )
       }
     }
@@ -577,6 +580,7 @@ private fun ModuleNodeCard(
   module: SynthModule,
   telemetryFlow: StateFlow<AudioTelemetry>,
   isSelected: Boolean,
+  isDecoding: Boolean,
   pendingPort: PortRef?,
   connectedPorts: Set<String>,
   snappedPortId: String?,
@@ -589,6 +593,7 @@ private fun ModuleNodeCard(
   onCancelPortDrag: () -> Unit,
   onQuickTrigger: () -> Unit,
   onCycleSwitch: () -> Unit,
+  onToggleFilePlaying: (Boolean) -> Unit,
 ) {
   val density = LocalDensity.current.density
   val touchSlopPx = LocalViewConfiguration.current.touchSlop
@@ -747,7 +752,7 @@ private fun ModuleNodeCard(
           }
         }
 
-        // Embedded Hardware Visual Well (Woofers, Visualizers, LEDs, Switch, Kick Pad)
+        // Embedded Hardware Visual Well (Woofers, Visualizers, LEDs, Switch, Kick Pad, Audio Timeline)
         ModuleHardwareVisualWell(
           module = module,
           telemetryFlow = telemetryFlow,
@@ -759,6 +764,11 @@ private fun ModuleNodeCard(
           onQuickTrigger = {
             latestOnSelect()
             onQuickTrigger()
+          },
+          isDecoding = isDecoding,
+          onToggleFilePlaying = { playing ->
+            latestOnSelect()
+            onToggleFilePlaying(playing)
           },
         )
 

@@ -190,7 +190,7 @@ internal class DspGraphRunner(
 
   fun seekAudioFile(moduleId: String, fraction: Float, buffer: FloatArray?) {
     filePlayers.getOrPut(moduleId) { AudioFilePlayerDsp() }.seekFraction(fraction, buffer)
-    audioInputs[moduleId]?.seekFileFraction(fraction, buffer)
+    audioInputs.getOrPut(moduleId) { AudioInputDsp(sampleRate) }.seekFileFraction(fraction, buffer)
   }
 
   fun collectFilePositions(
@@ -1220,6 +1220,7 @@ class AudioCircuitEngine {
   fun setAudioFileBuffer(moduleId: String, samples: FloatArray) {
     audioFileBuffers[moduleId] = samples
     runner.resetAudioFile(moduleId)
+    publishFileTelemetrySnapshot()
   }
 
   fun snapshotAudioFileBuffers(): Map<String, FloatArray> = HashMap(audioFileBuffers)
@@ -1228,11 +1229,22 @@ class AudioCircuitEngine {
 
   fun restartAudioFile(moduleId: String) {
     runner.resetAudioFile(moduleId)
+    publishFileTelemetrySnapshot()
   }
 
   fun seekAudioFile(moduleId: String, fraction: Float) {
     val buf = audioFileBuffers[moduleId]
     runner.seekAudioFile(moduleId, fraction, buf)
+    publishFileTelemetrySnapshot()
+  }
+
+  private fun publishFileTelemetrySnapshot() {
+    val (filePos, fileDur) = runner.collectFilePositions(allModulesRef.get(), audioFileBuffers)
+    _telemetry.value =
+      _telemetry.value.copy(
+        filePositionsSec = filePos,
+        fileDurationsSec = fileDur,
+      )
   }
 
   fun renderOfflineStereoWavSamples(

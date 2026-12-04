@@ -1016,4 +1016,70 @@ class AudioCircuitDspTest {
     assertEquals(initialCount, vm.uiState.value.modules.size)
     assertFalse(vm.uiState.value.modules.any { it.id == dupId })
   }
+
+  @Test
+  fun perModuleDecodingStateAndPausedSeekTelemetryWorkCleanly() {
+    val state = CircuitUiState(decodingModuleIds = setOf("aid_1"))
+    assertTrue("aid_1" in state.decodingModuleIds)
+    assertFalse("aid_2" in state.decodingModuleIds)
+    assertTrue(state.decodingFile)
+    assertFalse((state.copy(decodingModuleIds = state.decodingModuleIds - "aid_1")).decodingFile)
+
+    val engine = AudioCircuitEngine()
+    val aid1 =
+      SynthModule(
+        id = "aid_1",
+        type = ModuleType.AUDIO_IN,
+        x = 0f,
+        y = 0f,
+        params = ModuleParams(inputSource = InputSourceMode.AUDIO_FILE, fileDurationSec = 2f),
+      )
+    val aid2 =
+      SynthModule(
+        id = "aid_2",
+        type = ModuleType.AUDIO_IN,
+        x = 200f,
+        y = 0f,
+        params = ModuleParams(inputSource = InputSourceMode.AUDIO_FILE, fileDurationSec = 2f),
+      )
+    engine.updateCircuit(listOf(aid1, aid2), emptyList())
+
+    val buf = FloatArray(AudioCircuitEngine.SAMPLE_RATE * 2) { 0.25f } // 2.0 seconds
+    engine.setAudioFileBuffer("aid_1", buf)
+    assertEquals(2.0f, engine.telemetry.value.fileDurationsSec["aid_1"] ?: -1f, 0.02f)
+
+    // Seeking before audio playback starts must create the input state and publish telemetry immediately
+    engine.seekAudioFile("aid_1", 0.5f)
+    assertEquals(1.0f, engine.telemetry.value.filePositionsSec["aid_1"] ?: -1f, 0.02f)
+
+    engine.restartAudioFile("aid_1")
+    assertEquals(0.0f, engine.telemetry.value.filePositionsSec["aid_1"] ?: -1f, 0.02f)
+  }
+
+  @Test
+  fun audioTimelineAndSpeakerVisualHeightsMatchExpectations() {
+    val audioFile = SynthModule(id = "af", type = ModuleType.AUDIO_FILE, x = 0f, y = 0f)
+    val audioInFile =
+      SynthModule(
+        id = "ai_f",
+        type = ModuleType.AUDIO_IN,
+        x = 0f,
+        y = 0f,
+        params = ModuleParams(inputSource = InputSourceMode.AUDIO_FILE),
+      )
+    val audioInMic =
+      SynthModule(
+        id = "ai_m",
+        type = ModuleType.AUDIO_IN,
+        x = 0f,
+        y = 0f,
+        params = ModuleParams(inputSource = InputSourceMode.MICROPHONE),
+      )
+    val cab = SynthModule(id = "cab", type = ModuleType.SPEAKER_CAB, x = 0f, y = 0f)
+
+    assertEquals(52f, CircuitGeometry.visualCanvasHeightDp(audioFile), 0.01f)
+    assertEquals(52f, CircuitGeometry.visualCanvasHeightDp(audioInFile), 0.01f)
+    assertEquals(0f, CircuitGeometry.visualCanvasHeightDp(audioInMic), 0.01f)
+    assertEquals(84f, CircuitGeometry.visualCanvasHeightDp(cab), 0.01f)
+  }
 }

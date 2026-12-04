@@ -234,12 +234,15 @@ fun ModuleInspectorPanel(
       }
 
       // Scrollable Parameter Controls
+      val collapsedMaxDp =
+        if (module.type == ModuleType.AUDIO_IN || module.type == ModuleType.AUDIO_FILE) 256.dp
+        else 210.dp
       Column(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier =
           Modifier
             .fillMaxWidth()
-            .heightIn(max = if (expanded) 380.dp else 210.dp)
+            .heightIn(max = if (expanded) 390.dp else collapsedMaxDp)
             .verticalScroll(rememberScrollState()),
       ) {
         when (module.type) {
@@ -1605,9 +1608,10 @@ private fun SourceIoInspectorSection(
 
   when (type) {
     ModuleType.AUDIO_IN -> {
-      FlowRow(
+      Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
       ) {
         InputSourceMode.entries.forEach { mode ->
           val selected = p.inputSource == mode
@@ -3027,19 +3031,98 @@ private fun AudioFileTransportPanel(
   var dragFrac by remember(moduleId) { mutableStateOf(0f) }
 
   val safeDur = durationSec.coerceAtLeast(0f)
-  val liveFrac = if (safeDur > 0.01f) (positionSec / safeDur).coerceIn(0f, 1f) else 0f
+  val hasAudio = safeDur > 0.01f
+  val liveFrac = if (hasAudio) (positionSec / safeDur).coerceIn(0f, 1f) else 0f
   val shownFrac = if (isDragging) dragFrac else liveFrac
   val shownPosSec = (shownFrac * safeDur).coerceIn(0f, safeDur)
   val remainingSec = (safeDur - shownPosSec).coerceAtLeast(0f)
 
   Column(
-    verticalArrangement = Arrangement.spacedBy(6.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
     modifier =
       Modifier
         .fillMaxWidth()
         .neuInset(cornerRadius = 12.dp, fillColor = LabInset)
-        .padding(horizontal = 8.dp, vertical = 8.dp),
+        .padding(horizontal = 8.dp, vertical = 6.dp),
   ) {
+    // Prominent Top Timeline + Play/Pause Transport Bar (always immediately visible)
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      IconButton(
+        onClick = onTogglePlay,
+        enabled = hasAudio && !decoding,
+        modifier =
+          Modifier
+            .size(48.dp)
+            .neuRaised(
+              cornerRadius = 12.dp,
+              elevation = 3.dp,
+              surfaceColor =
+                when {
+                  !hasAudio || decoding -> LabSurfaceBorder
+                  filePlaying -> SignalAmber
+                  else -> SignalEmerald
+                },
+            )
+            .testTag("audio_file_play_pause"),
+      ) {
+        Icon(
+          imageVector = if (filePlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+          contentDescription = if (filePlaying) "Pause Track" else "Play Track",
+          tint = Color.White,
+          modifier = Modifier.size(22.dp),
+        )
+      }
+
+      Column(modifier = Modifier.weight(1f)) {
+        Slider(
+          value = shownFrac,
+          enabled = hasAudio && !decoding,
+          onValueChange = { frac ->
+            isDragging = true
+            dragFrac = frac.coerceIn(0f, 1f)
+            onSeekFraction(dragFrac)
+          },
+          onValueChangeFinished = {
+            onSeekFraction(dragFrac)
+            isDragging = false
+          },
+          valueRange = 0f..1f,
+          colors =
+            SliderDefaults.colors(
+              thumbColor = accent,
+              activeTrackColor = accent,
+              inactiveTrackColor = LabSurfaceBorder,
+            ),
+          modifier = Modifier.fillMaxWidth().height(28.dp).testTag("audio_file_seek_slider"),
+        )
+        Row(
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+        ) {
+          Text(
+            text = formatTimeMmSs(shownPosSec),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = InkPrimary,
+            modifier = Modifier.testTag("audio_file_elapsed"),
+          )
+          Text(
+            text =
+              if (hasAudio) "-${formatTimeMmSs(remainingSec)} / ${formatTimeMmSs(safeDur)}"
+              else "00:00 / 00:00",
+            style = MaterialTheme.typography.labelSmall,
+            color = InkSecondary,
+            modifier = Modifier.testTag("audio_file_remaining"),
+          )
+        }
+      }
+    }
+
+    // File Picker, Track Name, Restart & Loop Row
     Row(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -3054,29 +3137,32 @@ private fun AudioFileTransportPanel(
             .neuRaised(cornerRadius = 10.dp, elevation = 3.dp, surfaceColor = accent)
             .testTag("pick_audio_file_button"),
       ) {
-        Icon(Icons.Rounded.AudioFile, contentDescription = if (decoding) "Loading" else "Pick MP3/WAV", tint = Color.White)
+        Icon(Icons.Rounded.AudioFile, contentDescription = if (decoding) "Decoding" else "Pick MP3/WAV", tint = Color.White)
       }
       Column(modifier = Modifier.weight(1f)) {
         Text(
           text = if (decoding) "Decoding..." else fileName.ifBlank { "Pick MP3/WAV or built-in sample" },
           style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-          color = InkPrimary,
+          color = if (decoding) SignalAmber else InkPrimary,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
         Text(
           text =
             when {
-              decoding -> "Fast decoding audio stream..."
-              safeDur > 0f -> "${formatTimeMmSs(safeDur)} total • ${if (fileLoop) "Loop" else "1-Shot"}"
+              decoding -> "Decoding this audio input..."
+              hasAudio -> "${formatTimeMmSs(safeDur)} • ${if (filePlaying) "Playing" else "Paused"} • ${if (fileLoop) "Loop" else "1-Shot"}"
               else -> "No audio loaded"
             },
           style = MaterialTheme.typography.labelSmall,
           color = InkSecondary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
       IconButton(
         onClick = onRestart,
+        enabled = hasAudio && !decoding,
         modifier = Modifier.size(48.dp).testTag("restart_audio_file_button"),
       ) {
         Icon(Icons.Rounded.Replay, contentDescription = "Restart Audio File", tint = InkPrimary)
@@ -3096,70 +3182,6 @@ private fun AudioFileTransportPanel(
           Icons.Rounded.Repeat,
           contentDescription = "Loop Toggle",
           tint = if (fileLoop) accent else InkSecondary,
-        )
-      }
-    }
-
-    if (safeDur > 0f) {
-      Slider(
-        value = shownFrac,
-        onValueChange = { frac ->
-          isDragging = true
-          dragFrac = frac.coerceIn(0f, 1f)
-          onSeekFraction(dragFrac)
-        },
-        onValueChangeFinished = {
-          onSeekFraction(dragFrac)
-          isDragging = false
-        },
-        valueRange = 0f..1f,
-        colors =
-          SliderDefaults.colors(
-            thumbColor = accent,
-            activeTrackColor = accent,
-            inactiveTrackColor = LabSurfaceBorder,
-          ),
-        modifier = Modifier.fillMaxWidth().height(32.dp).testTag("audio_file_seek_slider"),
-      )
-
-      Row(
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-      ) {
-        Text(
-          text = formatTimeMmSs(shownPosSec),
-          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-          color = InkPrimary,
-          modifier = Modifier.testTag("audio_file_elapsed"),
-        )
-        Text(
-          text = "-${formatTimeMmSs(remainingSec)} • ${formatTimeMmSs(safeDur)}",
-          style = MaterialTheme.typography.labelSmall,
-          color = InkSecondary,
-          modifier = Modifier.testTag("audio_file_remaining"),
-        )
-      }
-
-      Button(
-        onClick = onTogglePlay,
-        colors =
-          ButtonDefaults.buttonColors(
-            containerColor = if (filePlaying) SignalAmber.copy(alpha = 0.20f) else SignalEmerald,
-            contentColor = if (filePlaying) SignalAmber else Color.White,
-          ),
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("audio_file_play_pause"),
-      ) {
-        Icon(
-          imageVector = if (filePlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-          contentDescription = if (filePlaying) "Pause Track" else "Play Track",
-          modifier = Modifier.size(20.dp),
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-          text = if (filePlaying) "PAUSE TRACK" else "PLAY TRACK",
-          style = MaterialTheme.typography.labelLarge,
         )
       }
     }

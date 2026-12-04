@@ -56,11 +56,14 @@ data class CircuitUiState(
   val showScope: Boolean = true,
   val showKeyboard: Boolean = false,
   val micPermissionGranted: Boolean = false,
-  val decodingFile: Boolean = false,
+  val decodingModuleIds: Set<String> = emptySet(),
   val canUndo: Boolean = false,
   val canRedo: Boolean = false,
   val statusHint: String? = null,
-)
+) {
+  val decodingFile: Boolean
+    get() = decodingModuleIds.isNotEmpty()
+}
 
 @OptIn(FlowPreview::class)
 class CircuitViewModel(
@@ -565,7 +568,13 @@ class CircuitViewModel(
   }
 
   fun loadAudioFileForModule(context: Context, moduleId: String, uri: Uri) {
-    _uiState.update { it.copy(decodingFile = true, statusHint = "Decoding audio...") }
+    _uiState.update { state ->
+      val targetName = state.modules.find { it.id == moduleId }?.displayTitle() ?: "Audio Input"
+      state.copy(
+        decodingModuleIds = state.decodingModuleIds + moduleId,
+        statusHint = "Decoding audio for $targetName...",
+      )
+    }
     viewModelScope.launch {
       try {
         val decoded = withContext(Dispatchers.IO) { AudioFileDecoder.decodeUri(context, uri) }
@@ -594,7 +603,7 @@ class CircuitViewModel(
           engine.updateParamsOnly(updated)
           state.copy(
             modules = updated,
-            decodingFile = false,
+            decodingModuleIds = state.decodingModuleIds - moduleId,
             hasUnsavedChanges = true,
             canUndo = undoStack.isNotEmpty(),
             canRedo = redoStack.isNotEmpty(),
@@ -602,9 +611,9 @@ class CircuitViewModel(
           )
         }
       } catch (e: Throwable) {
-        _uiState.update {
-          it.copy(
-            decodingFile = false,
+        _uiState.update { state ->
+          state.copy(
+            decodingModuleIds = state.decodingModuleIds - moduleId,
             statusHint = "Decode failed: ${e.message ?: "unsupported format"}",
           )
         }
