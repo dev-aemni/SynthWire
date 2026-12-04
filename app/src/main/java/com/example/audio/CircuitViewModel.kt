@@ -90,6 +90,15 @@ class CircuitViewModel(
 
   val telemetry: StateFlow<AudioTelemetry> = engine.telemetry
 
+  private data class CachedEncodedClip(
+    val samplesRef: FloatArray,
+    val samplePresetId: String,
+    val fileName: String,
+    val clip: EmbeddedAudioClip,
+  )
+
+  private val encodedClipCache = HashMap<String, CachedEncodedClip>()
+
   private val undoStack = ArrayDeque<CircuitSnapshot>()
   private val redoStack = ArrayDeque<CircuitSnapshot>()
   private var lastContinuousTag = ""
@@ -224,7 +233,7 @@ class CircuitViewModel(
       viewModelScope.launch(Dispatchers.IO) {
         _uiState
           .drop(1)
-          .debounce(220L)
+          .debounce(1200L)
           .collect { state ->
             persistAutosave(state)
           }
@@ -235,8 +244,10 @@ class CircuitViewModel(
   private fun buildEmbeddedAudioClips(modules: List<SynthModule>): Map<String, EmbeddedAudioClip> {
     val buffers = engine.snapshotAudioFileBuffers()
     val result = LinkedHashMap<String, EmbeddedAudioClip>()
+    val activeAudioModIds = HashSet<String>()
     for (m in modules) {
       if (m.type != ModuleType.AUDIO_IN && m.type != ModuleType.AUDIO_FILE) continue
+      activeAudioModIds.add(m.id)
       val buf = buffers[m.id]
       if (m.params.samplePresetId.isNotBlank()) {
         val clip =
@@ -248,15 +259,27 @@ class CircuitViewModel(
           )
         result[m.id] = clip
       } else if (buf != null && buf.isNotEmpty()) {
-        result[m.id] =
-          EmbeddedAudioCodec.encodeClip(
-            moduleId = m.id,
-            fileName = m.params.fileName,
-            samples = buf,
-            samplePresetId = "",
-          )
+        val cached = encodedClipCache[m.id]
+        if (cached != null &&
+          cached.samplesRef === buf &&
+          cached.samplePresetId.isEmpty() &&
+          cached.fileName == m.params.fileName
+        ) {
+          result[m.id] = cached.clip
+        } else {
+          val clip =
+            EmbeddedAudioCodec.encodeClip(
+              moduleId = m.id,
+              fileName = m.params.fileName,
+              samples = buf,
+              samplePresetId = "",
+            )
+          encodedClipCache[m.id] = CachedEncodedClip(buf, "", m.params.fileName, clip)
+          result[m.id] = clip
+        }
       }
     }
+    encodedClipCache.keys.retainAll(activeAudioModIds)
     return result
   }
 
@@ -628,6 +651,35 @@ class CircuitViewModel(
 
   fun restartAudioFile(moduleId: String) {
     engine.restartAudioFile(moduleId)
+  }
+
+  fun seekAudioFile(moduleId: String, fraction: Float) {
+    engine.seekAudioFile(moduleId, fraction)
+  }
+
+  fun setAudioFilePlaying(moduleId: String, playing: Boolean) {
+    _uiState.update { state ->
+      val updated =
+        state.modules.map { m ->
+          if (m.id == moduleId) {
+            val nextSource =
+              if (m.type == ModuleType.AUDIO_IN && playing) InputSourceMode.AUDIO_FILE else m.params.inputSource
+            m.copy(params = m.params.copy(inputSource = nextSource, filePlaying = playing))
+          } else {
+            m
+          }
+        }
+      engine.updateParamsOnly(updated)
+      val shouldStartAudio = playing && !state.audioPlaying
+      if (shouldStartAudio) {
+        engine.start()
+      }
+      state.copy(
+        modules = updated,
+        audioPlaying = if (shouldStartAudio) true else state.audioPlaying,
+        statusHint = if (shouldStartAudio) "Playing audio track" else state.statusHint,
+      )
+    }
   }
 
   fun toggleAudioEngine() {
@@ -1097,6 +1149,59 @@ class CircuitViewModel(
     }
   }
 
+  fun replaceWire(oldWireId: String, outPort: PortRef, inPort: PortRef) {
+    if (outPort.direction != PortDirection.OUTPUT || inPort.direction != PortDirection.INPUT) return
+    val state = _uiState.value
+    val existingOld = state.wires.find { it.id == oldWireId }
+    if (outPort.moduleId == inPort.moduleId) {
+      if (existingOld != null) removeWire(oldWireId)
+      return
+    }
+    if (existingOld != null &&
+      existingOld.fromModuleId == outPort.moduleId &&
+      existingOld.fromPortId == outPort.portId &&
+      existingOld.toModuleId == inPort.moduleId &&
+      existingOld.toPortId == inPort.portId
+    ) {
+      _uiState.update { it.copy(pendingPort = null) }
+      return
+    }
+    val duplicateOther =
+      state.wires.any {
+        it.id != oldWireId &&
+          it.fromModuleId == outPort.moduleId &&
+          it.fromPortId == outPort.portId &&
+          it.toModuleId == inPort.moduleId &&
+          it.toPortId == inPort.portId
+      }
+    if (duplicateOther) {
+      removeWire(oldWireId)
+      return
+    }
+    pushUndoSnapshot(state)
+    val newWire =
+      WireConnection(
+        id = "w_${UUID.randomUUID().toString().take(8)}",
+        fromModuleId = outPort.moduleId,
+        fromPortId = outPort.portId,
+        toModuleId = inPort.moduleId,
+        toPortId = inPort.portId,
+      )
+    val updatedWires = state.wires.filterNot { it.id == oldWireId } + newWire
+    engine.updateCircuit(state.modules, updatedWires)
+    _uiState.update {
+      it.copy(
+        wires = updatedWires,
+        pendingPort = null,
+        selectedWireId = newWire.id,
+        hasUnsavedChanges = true,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+        statusHint = "Re-patched",
+      )
+    }
+  }
+
   fun removeWire(wireId: String) {
     val state = _uiState.value
     if (state.wires.none { it.id == wireId }) return
@@ -1129,6 +1234,20 @@ class CircuitViewModel(
                 reverbSize = next.reverbSize.coerceIn(0f, 1f),
                 reverbDamping = next.reverbDamping.coerceIn(0f, 1f),
                 reverbMix = next.reverbMix.coerceIn(0f, 1f),
+                compThresholdDb = next.compThresholdDb.coerceIn(-48f, -1f),
+                compRatio = next.compRatio.coerceIn(1.1f, 20f),
+                compMakeupDb = next.compMakeupDb.coerceIn(-6f, 24f),
+                limiterDriveDb = next.limiterDriveDb.coerceIn(-6f, 18f),
+                limiterCeilingDb = next.limiterCeilingDb.coerceIn(-18f, 0f),
+                fxRateHz = next.fxRateHz.coerceIn(0.08f, 24f),
+                fxDepth = next.fxDepth.coerceIn(0f, 1f),
+                fxFeedback = next.fxFeedback.coerceIn(-0.75f, 0.75f),
+                fxMix = next.fxMix.coerceIn(0f, 1f),
+                geq60Db = next.geq60Db.coerceIn(-18f, 18f),
+                geq250Db = next.geq250Db.coerceIn(-18f, 18f),
+                geq1kDb = next.geq1kDb.coerceIn(-18f, 18f),
+                geq4kDb = next.geq4kDb.coerceIn(-18f, 18f),
+                geq12kDb = next.geq12kDb.coerceIn(-18f, 18f),
               )
             m.copy(params = clamped)
           } else {

@@ -1,6 +1,7 @@
 package com.example.audio
 
 import kotlin.math.abs
+import kotlin.math.pow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -635,5 +636,151 @@ class AudioCircuitDspTest {
       cvPeak = maxOf(cvPeak, abs(kick.process(params, trigCv = 0.9f, manualPulsePending = false).first))
     }
     assertTrue("CV-triggered kick must produce strong kick audio", cvPeak > 0.3f)
+  }
+
+  @Test
+  fun audacityStyleFxDspsProcessCompressorLimiterChorusPhaserEqAndTremolo() {
+    val sr = 44100f
+    val comp = CompressorDsp(sr)
+    val compParams =
+      ModuleParams(
+        compThresholdDb = -24f,
+        compRatio = 6f,
+        compMakeupDb = 3f,
+        attackSec = 0.004f,
+        releaseSec = 0.05f,
+      )
+    var peakCompOut = 0f
+    for (i in 0 until 800) {
+      val y = comp.process(compParams, 0.9f)
+      assertTrue(y.isFinite())
+      peakCompOut = maxOf(peakCompOut, abs(y))
+    }
+    assertTrue("Compressor must register gain reduction on hot signal", comp.gainReductionDb > 2f)
+    assertTrue("Compressor output stays bounded", peakCompOut <= 1.6f)
+
+    val hardLim = LimiterDsp(sr)
+    val hardLimParams = ModuleParams(limiterDriveDb = 12f, limiterCeilingDb = -6f, limiterSoftClip = false)
+    val expectedCeiling = 10.0.pow(-6.0 / 20.0).toFloat()
+    for (i in 0 until 200) {
+      val y = hardLim.process(hardLimParams, 0.95f)
+      assertTrue(y.isFinite() && abs(y) <= expectedCeiling + 0.002f)
+    }
+    assertTrue("Hard limiter registers reduction", hardLim.reductionNorm > 0.1f)
+
+    val softLim = LimiterDsp(sr)
+    val softLimOut = softLim.process(ModuleParams(limiterDriveDb = 10f, limiterCeilingDb = -3f, limiterSoftClip = true), 0.9f)
+    assertTrue(softLimOut.isFinite() && abs(softLimOut) <= 1.2f)
+
+    val chorus = ChorusPhaserDsp(sr)
+    val phaser = ChorusPhaserDsp(sr)
+    val eq = GraphicEqDsp(sr)
+    val eqFlat = GraphicEqDsp(sr)
+    val trem = TremoloDsp(sr)
+    val osc = OscillatorDsp(sr)
+    val lowOsc = OscillatorDsp(sr)
+
+    var chorusEnergy = 0f
+    var phaserEnergy = 0f
+    var boostedLowEnergy = 0f
+    var flatLowEnergy = 0f
+    var minTrem = Float.MAX_VALUE
+    var maxTrem = Float.MIN_VALUE
+
+    val chorusParams = ModuleParams(fxIsPhaser = false, fxRateHz = 1.5f, fxDepth = 0.7f, fxFeedback = 0.3f, fxMix = 0.6f)
+    val phaserParams = ModuleParams(fxIsPhaser = true, fxRateHz = 1.2f, fxDepth = 0.8f, fxFeedback = 0.5f, fxMix = 0.65f)
+    val eqBoostParams = ModuleParams(geq60Db = 12f, geq250Db = 0f, geq1kDb = 0f, geq4kDb = 0f, geq12kDb = 0f)
+    val eqFlatParams = ModuleParams(geq60Db = 0f, geq250Db = 0f, geq1kDb = 0f, geq4kDb = 0f, geq12kDb = 0f)
+    val tremParams = ModuleParams(fxRateHz = 8f, fxDepth = 0.9f, waveform = WaveformType.SINE)
+
+    for (i in 0 until 4000) {
+      val s = osc.process(ModuleParams(waveform = WaveformType.SAW, frequencyHz = 330f, level = 0.7f), 0f)
+      val cOut = chorus.process(chorusParams, s)
+      val pOut = phaser.process(phaserParams, s)
+      assertTrue(cOut.isFinite() && pOut.isFinite())
+      chorusEnergy += abs(cOut)
+      phaserEnergy += abs(pOut)
+
+      val low = lowOsc.process(ModuleParams(waveform = WaveformType.SINE, frequencyHz = 55f, level = 0.4f), 0f)
+      val boosted = eq.process(eqBoostParams, low)
+      val flat = eqFlat.process(eqFlatParams, low)
+      assertTrue(boosted.isFinite() && flat.isFinite())
+      if (i > 1000) {
+        boostedLowEnergy += abs(boosted)
+        flatLowEnergy += abs(flat)
+      }
+
+      val tOut = trem.process(tremParams, 0.8f, 0f)
+      assertTrue(tOut.isFinite())
+      minTrem = minOf(minTrem, tOut)
+      maxTrem = maxOf(maxTrem, tOut)
+    }
+
+    assertTrue("Chorus delivers finite audible energy", chorusEnergy > 50f)
+    assertTrue("Phaser delivers finite audible energy", phaserEnergy > 50f)
+    assertTrue("Graphic EQ +12 dB at 60 Hz boosts 55 Hz bass", boostedLowEnergy > flatLowEnergy * 1.8f)
+    assertTrue("Tremolo modulates amplitude depth cleanly", maxTrem - minTrem > 0.5f)
+  }
+
+  @Test
+  fun dspGraphRunnerCullsFloatingNodesAndHandlesLongAudioFileSeek() {
+    val inMod = SynthModule("in_main", ModuleType.AUDIO_IN, 0f, 0f)
+    val outMod = SynthModule("out_main", ModuleType.AUDIO_OUT, 200f, 0f)
+    val floatingComp = SynthModule("comp_float", ModuleType.COMPRESSOR, 100f, 200f)
+    val floatingEq = SynthModule("eq_float", ModuleType.GRAPHIC_EQ, 250f, 200f)
+
+    val modules = listOf(inMod, outMod, floatingComp, floatingEq)
+    val wires = listOf(WireConnection("w1", "in_main", "out", "out_main", "in"))
+
+    val compiledCulled = DspGraphRunner.compileGraph(modules, wires, cullUnreachable = true)
+    assertEquals(2, compiledCulled.nodes.size)
+    assertFalse("Floating compressor must be culled", compiledCulled.nodes.any { it.type == ModuleType.COMPRESSOR })
+    assertFalse("Floating Graphic EQ must be culled", compiledCulled.nodes.any { it.type == ModuleType.GRAPHIC_EQ })
+
+    val compiledUnculled = DspGraphRunner.compileGraph(modules, wires, cullUnreachable = false)
+    assertEquals(4, compiledUnculled.nodes.size)
+
+    // Verify AudioFilePlayerDsp handles >90s buffers (100 seconds @ 44.1kHz)
+    val sr = 44100f
+    val longLen = 44100 * 100
+    val longBuf = FloatArray(longLen) { idx -> if (idx >= longLen / 2) 0.75f else 0.15f }
+    val player = AudioFilePlayerDsp()
+    assertEquals(100f, player.durationSec(sr, longBuf), 0.01f)
+    assertEquals("02:05", formatTimeMmSs(125f))
+
+    player.seekFraction(0.75f, longBuf)
+    assertEquals(75f, player.currentSec(sr), 0.1f)
+    val outAfterSeek = player.process(ModuleParams(filePlaying = true, fileLoop = false, inputGain = 1f), longBuf)
+    assertEquals(0.75f, outAfterSeek.first, 0.01f)
+  }
+
+  @Test
+  fun viewModelReplaceWireAndFileControlsWorkAtomicallyWithUndoRedo() {
+    val vm = CircuitViewModel()
+    vm.addModule(ModuleType.COMPRESSOR)
+    val compId = vm.uiState.value.selectedModuleId!!
+
+    val firstWire = vm.uiState.value.wires.first()
+    val origFrom = PortRef(firstWire.fromModuleId, firstWire.fromPortId, PortDirection.OUTPUT, PortSignalKind.AUDIO)
+    val compIn = PortRef(compId, "in", PortDirection.INPUT, PortSignalKind.AUDIO)
+    val countBeforeReplace = vm.uiState.value.wires.size
+
+    vm.replaceWire(firstWire.id, origFrom, compIn)
+    val afterReplace = vm.uiState.value.wires
+    assertEquals(countBeforeReplace, afterReplace.size)
+    assertFalse(afterReplace.any { it.id == firstWire.id })
+    assertTrue(afterReplace.any { it.fromModuleId == origFrom.moduleId && it.toModuleId == compId && it.toPortId == "in" })
+
+    // Single undo reverts replaceWire atomically
+    vm.undo()
+    assertTrue(vm.uiState.value.wires.any { it.id == firstWire.id && it.toModuleId == firstWire.toModuleId })
+    vm.redo()
+    assertTrue(vm.uiState.value.wires.any { it.toModuleId == compId && it.toPortId == "in" })
+
+    // Pausing file playback preserves audioPlaying = false cleanly without throwing on JVM
+    val inId = vm.uiState.value.modules.first { it.type == ModuleType.AUDIO_IN }.id
+    vm.setAudioFilePlaying(inId, false)
+    assertFalse(vm.uiState.value.modules.first { it.id == inId }.params.filePlaying)
+    assertFalse(vm.uiState.value.audioPlaying)
   }
 }

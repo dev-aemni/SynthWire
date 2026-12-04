@@ -197,6 +197,7 @@ fun WaveCircuitScreen() {
         onRemoveWire = viewModel::removeWire,
         onTriggerEnvelope = viewModel::triggerEnvelope,
         onCycleSwitch = viewModel::cycleSwitchMode,
+        onReplaceWire = viewModel::replaceWire,
         modifier = Modifier.fillMaxSize().testTag("circuit_canvas"),
       )
 
@@ -432,6 +433,13 @@ fun WaveCircuitScreen() {
             onTriggerEnvelope = { viewModel.triggerEnvelope(selectedModule.id) },
             onDeleteModule = viewModel::deleteSelectedModule,
             onClose = { viewModel.selectModule(null) },
+            telemetry = telemetry,
+            onToggleFilePlaying = { playing ->
+              viewModel.setAudioFilePlaying(selectedModule.id, playing)
+            },
+            onSeekAudioFile = { frac ->
+              viewModel.seekAudioFile(selectedModule.id, frac)
+            },
             modifier = Modifier.widthIn(max = 620.dp),
           )
         }

@@ -249,6 +249,60 @@ fun ModuleHardwareVisualWell(
         modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 10.dp, vertical = 2.dp),
       )
 
+    ModuleType.GRAPHIC_EQ ->
+      GraphicEqVisualWell(
+        p = module.params,
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+
+    ModuleType.COMPRESSOR ->
+      DynamicsMeterVisualWell(
+        moduleId = module.id,
+        labelLeft = "GR",
+        labelRight = "${module.params.compThresholdDb.toInt()}dB ${"%.1f".format(module.params.compRatio)}:1",
+        telemetryFlow = telemetryFlow,
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+
+    ModuleType.LIMITER ->
+      DynamicsMeterVisualWell(
+        moduleId = module.id,
+        labelLeft = "LIM",
+        labelRight = "CEIL ${module.params.limiterCeilingDb.toInt()}dB",
+        telemetryFlow = telemetryFlow,
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+
+    ModuleType.CHORUS_PHASER -> {
+      val p = module.params
+      KnobBankFaceplate(
+        knobs =
+          listOf(
+            RegulatorKnobSpec("RATE", ((p.fxRateHz - 0.1f) / 6f).coerceIn(0f, 1f), accent),
+            RegulatorKnobSpec("DPTH", p.fxDepth.coerceIn(0f, 1f), PhosphorCyan),
+            RegulatorKnobSpec("MIX", p.fxMix.coerceIn(0f, 1f), SignalAmber),
+          ),
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+    }
+
+    ModuleType.TREMOLO -> {
+      val p = module.params
+      KnobBankFaceplate(
+        knobs =
+          listOf(
+            RegulatorKnobSpec("RATE", ((p.fxRateHz - 0.2f) / 18f).coerceIn(0f, 1f), accent),
+            RegulatorKnobSpec("DPTH", p.fxDepth.coerceIn(0f, 1f), SignalAmber),
+          ),
+        accent = accent,
+        modifier = modifier.fillMaxWidth().height(heightDp.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+    }
+
     else -> Unit
   }
 }
@@ -1177,5 +1231,117 @@ private fun KickDrumPadVisualWell(
       style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 9.5.sp),
       color = if (level > 0.12f) Color.White else Color(0xFFFDE6D8),
     )
+  }
+}
+
+@Composable
+private fun GraphicEqVisualWell(
+  p: ModuleParams,
+  accent: Color,
+  modifier: Modifier = Modifier,
+) {
+  Box(
+    modifier =
+      modifier
+        .neuInset(cornerRadius = 10.dp, fillColor = Color(0xFF101720))
+        .border(0.8.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(10.dp)),
+  ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      val bands = floatArrayOf(p.geq60Db, p.geq250Db, p.geq1kDb, p.geq4kDb, p.geq12kDb)
+      val padX = 12f
+      val padY = 8f
+      val midY = size.height * 0.5f
+      val trackH = size.height - padY * 2f
+      val slotW = (size.width - padX * 2f) / bands.size
+
+      drawLine(Color(0xFF283548), Offset(padX, midY), Offset(size.width - padX, midY), strokeWidth = 1.1f)
+
+      val curve = Path()
+      for (i in bands.indices) {
+        val cx = padX + slotW * (i + 0.5f)
+        val norm = (bands[i].coerceIn(-18f, 18f) / 18f)
+        val handleY = midY - norm * (trackH * 0.42f)
+
+        drawLine(Color(0xFF1E293B), Offset(cx, padY), Offset(cx, size.height - padY), strokeWidth = 3f, cap = StrokeCap.Round)
+        val segColor = if (norm >= 0f) accent else SignalAmber
+        drawLine(segColor, Offset(cx, midY), Offset(cx, handleY), strokeWidth = 3.5f, cap = StrokeCap.Round)
+        drawCircle(Color.White, radius = 3.8f, center = Offset(cx, handleY))
+        drawCircle(segColor, radius = 2.4f, center = Offset(cx, handleY))
+
+        if (i == 0) curve.moveTo(cx, handleY) else curve.lineTo(cx, handleY)
+      }
+      drawPath(curve, accent.copy(alpha = 0.45f), style = Stroke(width = 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+  }
+}
+
+@Composable
+private fun DynamicsMeterVisualWell(
+  moduleId: String,
+  labelLeft: String,
+  labelRight: String,
+  telemetryFlow: StateFlow<AudioTelemetry>,
+  accent: Color,
+  modifier: Modifier = Modifier,
+) {
+  val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+  val grNorm = (telemetry.moduleMeters[moduleId] ?: 0f).coerceIn(0f, 1f)
+  val rms = (telemetry.moduleLevels[moduleId] ?: 0f).coerceIn(0f, 1f)
+
+  Box(
+    modifier =
+      modifier
+        .neuInset(cornerRadius = 10.dp, fillColor = Color(0xFF121822))
+        .border(0.8.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(10.dp)),
+  ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      val padX = 10f
+      val barY = size.height * 0.54f
+      val barH = size.height * 0.26f
+      val count = 12
+      val gap = 2.5f
+      val segW = (((size.width - padX * 2f) - gap * (count - 1)) / count).coerceAtLeast(2f)
+      val lit = (grNorm * count * 1.15f).toInt().coerceIn(0, count)
+
+      for (i in 0 until count) {
+        val x = padX + i * (segW + gap)
+        val isLit = i < lit
+        val segColor =
+          when {
+            i >= count - 3 -> SignalMagenta
+            i >= count / 2 -> SignalAmber
+            else -> accent
+          }
+        drawRoundRect(
+          color = if (isLit) segColor else Color(0xFF1E293B),
+          topLeft = Offset(x, barY),
+          size = Size(segW, barH),
+          cornerRadius = CornerRadius(2f, 2f),
+        )
+      }
+      // Subtle activity dot
+      drawCircle(
+        color = if (rms > 0.03f) SignalEmerald else Color(0xFF334155),
+        radius = 3.2f,
+        center = Offset(size.width - padX - 4f, size.height * 0.28f),
+      )
+    }
+    Row(
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.Top,
+      modifier = Modifier.fillMaxSize().padding(horizontal = 9.dp, vertical = 4.dp),
+    ) {
+      Text(
+        text = labelLeft,
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+        color = if (grNorm > 0.08f) SignalAmber else Color(0xFF94A3B8),
+      )
+      Text(
+        text = labelRight,
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+        color = Color(0xFFCBD5E1),
+        modifier = Modifier.padding(end = 10.dp),
+      )
+    }
   }
 }

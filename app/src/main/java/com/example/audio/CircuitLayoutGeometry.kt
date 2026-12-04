@@ -37,10 +37,15 @@ object CircuitGeometry {
       ModuleType.FUZZ_AMP,
       ModuleType.BRIDGE_AMP,
       ModuleType.CUSTOM_AMP -> 58f
+      ModuleType.GRAPHIC_EQ -> 58f
       ModuleType.POTENTIOMETER,
       ModuleType.VOLUME_CONTROL,
       ModuleType.REVERB,
+      ModuleType.COMPRESSOR,
+      ModuleType.CHORUS_PHASER,
+      ModuleType.TREMOLO,
       ModuleType.KICK_DRUM -> 54f
+      ModuleType.LIMITER -> 48f
       ModuleType.VISUALIZER ->
         if (module.params.visualizerStyle == VisualizerStyle.LED_5_VERT) {
           val count = module.params.visualizerLedCount.coerceIn(3, 30)
@@ -156,6 +161,11 @@ object CircuitGeometry {
       ModuleType.VOLUME_CONTROL -> Color(0xFF0284C7)
       ModuleType.BITCRUSHER -> Color(0xFFE11D48)
       ModuleType.NOISE_GATE -> Color(0xFF475569)
+      ModuleType.COMPRESSOR -> Color(0xFF0EA5E9)
+      ModuleType.CHORUS_PHASER -> Color(0xFF9333EA)
+      ModuleType.GRAPHIC_EQ -> Color(0xFF059669)
+      ModuleType.LIMITER -> Color(0xFFE11D48)
+      ModuleType.TREMOLO -> Color(0xFFD97706)
     }
 
   fun cardSurfaceColorFor(module: SynthModule, selected: Boolean): Color {
@@ -176,21 +186,21 @@ object CircuitGeometry {
   fun cardSurfaceColorFor(type: ModuleType, selected: Boolean): Color {
     val base =
       when (type) {
-        ModuleType.AUDIO_IN, ModuleType.LED_DIODE -> Color(0xFFE7F5EE)
-        ModuleType.AUDIO_OUT, ModuleType.BITCRUSHER -> Color(0xFFFBEAF0)
+        ModuleType.AUDIO_IN, ModuleType.LED_DIODE, ModuleType.GRAPHIC_EQ -> Color(0xFFE7F5EE)
+        ModuleType.AUDIO_OUT, ModuleType.BITCRUSHER, ModuleType.LIMITER -> Color(0xFFFBEAF0)
         ModuleType.AMPLIFIER_MACHINE -> Color(0xFFF6EFE2)
         ModuleType.CLASS_A_AMP -> Color(0xFFFBEDE6)
-        ModuleType.CLASS_D_AMP, ModuleType.VISUALIZER -> Color(0xFFE6F3FA)
+        ModuleType.CLASS_D_AMP, ModuleType.VISUALIZER, ModuleType.COMPRESSOR -> Color(0xFFE6F3FA)
         ModuleType.FUZZ_AMP, ModuleType.ZENER_DIODE -> Color(0xFFFCE9EE)
         ModuleType.BRIDGE_AMP, ModuleType.SWITCH_SPDT -> Color(0xFFE6F4F1)
         ModuleType.OPAMP, ModuleType.CUSTOM_AMP -> Color(0xFFECEEFB)
-        ModuleType.PITCH_SHIFTER -> Color(0xFFF2ECFA)
+        ModuleType.PITCH_SHIFTER, ModuleType.CHORUS_PHASER -> Color(0xFFF2ECFA)
         ModuleType.WOOFER, ModuleType.SUBWOOFER, ModuleType.NOISE_GATE -> Color(0xFFEAEFF5)
         ModuleType.SIGNAL_SPLITTER -> Color(0xFFE7F5F3)
         ModuleType.AUDIO_FILE -> Color(0xFFE6F4F2)
         ModuleType.KICK_DRUM -> Color(0xFFFDF0E6)
         ModuleType.AC_GENERATOR, ModuleType.OSCILLATOR -> Color(0xFFE6F3F8)
-        ModuleType.LFO, ModuleType.ENVELOPE -> Color(0xFFFAF3E4)
+        ModuleType.LFO, ModuleType.ENVELOPE, ModuleType.TREMOLO -> Color(0xFFFAF3E4)
         ModuleType.PREAMP -> Color(0xFFFAECEA)
         ModuleType.POTENTIOMETER -> Color(0xFFEAF4EC)
         ModuleType.RESISTOR, ModuleType.BASS -> Color(0xFFFBF0E8)
@@ -229,6 +239,13 @@ fun formatFrequencyHz(hz: Float): String =
     hz < 10f -> "${"%.1f".format(hz)} Hz"
     else -> "${hz.toInt()} Hz"
   }
+
+fun formatTimeMmSs(seconds: Float): String {
+  val total = seconds.coerceAtLeast(0f).roundToInt()
+  val mins = total / 60
+  val secs = total % 60
+  return "%02d:%02d".format(mins, secs)
+}
 
 fun formatModuleSummary(module: SynthModule): String {
   val p = module.params
@@ -313,5 +330,10 @@ fun formatModuleSummary(module: SynthModule): String {
       if (p.volumeMuted) "IN → [MUTE] → OUT" else "IN → [${(p.volumeGain * 100).toInt()}%] → OUT"
     ModuleType.BITCRUSHER -> "${p.bitDepth}-bit • ${44 / p.downsampleFactor.coerceAtLeast(1)}kHz"
     ModuleType.NOISE_GATE -> "Thresh ${(p.gateThreshold * 100).toInt()}%"
+    ModuleType.COMPRESSOR -> "${p.compThresholdDb.toInt()}dB • ${"%.1f".format(p.compRatio)}:1 +${p.compMakeupDb.toInt()}dB"
+    ModuleType.CHORUS_PHASER -> "${if (p.fxIsPhaser) "Phaser" else "Chorus"} • ${"%.1f".format(p.fxRateHz)}Hz ${(p.fxMix * 100).toInt()}%"
+    ModuleType.GRAPHIC_EQ -> "${p.geq60Db.toInt()}/${p.geq250Db.toInt()}/${p.geq1kDb.toInt()}/${p.geq4kDb.toInt()}/${p.geq12kDb.toInt()} dB"
+    ModuleType.LIMITER -> "Ceil ${p.limiterCeilingDb.toInt()}dB • +${p.limiterDriveDb.toInt()}dB"
+    ModuleType.TREMOLO -> "${p.waveform.label} • ${"%.1f".format(p.fxRateHz)}Hz ${(p.fxDepth * 100).toInt()}%"
   }
 }

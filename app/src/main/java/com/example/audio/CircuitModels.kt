@@ -50,6 +50,11 @@ enum class ModuleType(
   VOLUME_CONTROL("Strength / Vol", "VOL", ModuleCategory.UTILITY),
   BITCRUSHER("Bitcrusher", "BIT", ModuleCategory.UTILITY),
   NOISE_GATE("Noise Gate", "GATE", ModuleCategory.UTILITY),
+  COMPRESSOR("Compressor", "COMP", ModuleCategory.UTILITY),
+  CHORUS_PHASER("Chorus / Phaser", "CHR", ModuleCategory.UTILITY),
+  GRAPHIC_EQ("5-Band EQ", "GEQ", ModuleCategory.FILTER_EQ),
+  LIMITER("Limiter / Norm", "LIM", ModuleCategory.UTILITY),
+  TREMOLO("Tremolo FX", "TREM", ModuleCategory.UTILITY),
 }
 
 enum class ModuleCategory {
@@ -287,6 +292,23 @@ data class ModuleParams(
   val kickDecaySec: Float = 0.36f,
   val kickAutoPulse: Boolean = false,
   val kickBpm: Float = 120f,
+  // Audacity-style Studio FX (Compressor, Limiter, Chorus/Phaser, 5-Band EQ, Tremolo)
+  val compThresholdDb: Float = -18f,
+  val compRatio: Float = 4.0f,
+  val compMakeupDb: Float = 4.0f,
+  val limiterDriveDb: Float = 3.0f,
+  val limiterCeilingDb: Float = -0.5f,
+  val limiterSoftClip: Boolean = true,
+  val fxIsPhaser: Boolean = false,
+  val fxRateHz: Float = 0.8f,
+  val fxDepth: Float = 0.6f,
+  val fxFeedback: Float = 0.35f,
+  val fxMix: Float = 0.45f,
+  val geq60Db: Float = 0f,
+  val geq250Db: Float = 0f,
+  val geq1kDb: Float = 0f,
+  val geq4kDb: Float = 0f,
+  val geq12kDb: Float = 0f,
 )
 
 @Immutable
@@ -588,6 +610,32 @@ fun portsFor(type: ModuleType): List<PortDef> =
         PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
         PortDef("out", "OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
       )
+    ModuleType.COMPRESSOR ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "COMP", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.CHORUS_PHASER ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "FX OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.GRAPHIC_EQ ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "EQ OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.LIMITER ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("out", "NORM", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
+    ModuleType.TREMOLO ->
+      listOf(
+        PortDef("in", "IN", PortDirection.INPUT, PortSignalKind.AUDIO),
+        PortDef("cv", "RATE CV", PortDirection.INPUT, PortSignalKind.CV),
+        PortDef("out", "OUT", PortDirection.OUTPUT, PortSignalKind.AUDIO),
+      )
   }
 
 fun defaultParamsFor(type: ModuleType): ModuleParams =
@@ -744,4 +792,40 @@ fun defaultParamsFor(type: ModuleType): ModuleParams =
     ModuleType.VOLUME_CONTROL -> ModuleParams(volumeGain = 1.0f, volumeMuted = false)
     ModuleType.BITCRUSHER -> ModuleParams(bitDepth = 6, downsampleFactor = 4, driveGain = 1.0f)
     ModuleType.NOISE_GATE -> ModuleParams(gateThreshold = 0.08f, releaseSec = 0.12f)
+    ModuleType.COMPRESSOR ->
+      ModuleParams(
+        compThresholdDb = -18f,
+        compRatio = 4.0f,
+        attackSec = 0.012f,
+        releaseSec = 0.15f,
+        compMakeupDb = 4.0f,
+      )
+    ModuleType.CHORUS_PHASER ->
+      ModuleParams(
+        fxIsPhaser = false,
+        fxRateHz = 0.85f,
+        fxDepth = 0.60f,
+        fxFeedback = 0.35f,
+        fxMix = 0.48f,
+      )
+    ModuleType.GRAPHIC_EQ ->
+      ModuleParams(
+        geq60Db = 0f,
+        geq250Db = 0f,
+        geq1kDb = 0f,
+        geq4kDb = 0f,
+        geq12kDb = 0f,
+      )
+    ModuleType.LIMITER ->
+      ModuleParams(
+        limiterDriveDb = 3.0f,
+        limiterCeilingDb = -0.5f,
+        limiterSoftClip = true,
+      )
+    ModuleType.TREMOLO ->
+      ModuleParams(
+        waveform = WaveformType.SINE,
+        fxRateHz = 4.5f,
+        fxDepth = 0.65f,
+      )
   }

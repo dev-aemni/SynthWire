@@ -36,6 +36,8 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Replay
@@ -153,6 +155,9 @@ fun ModuleInspectorPanel(
   onDeleteModule: () -> Unit,
   onClose: () -> Unit,
   modifier: Modifier = Modifier,
+  telemetry: AudioTelemetry = AudioTelemetry(),
+  onToggleFilePlaying: (Boolean) -> Unit = {},
+  onSeekAudioFile: (Float) -> Unit = {},
 ) {
   val accent = CircuitGeometry.accentColorFor(module)
   val surface = CircuitGeometry.cardSurfaceColorFor(module, selected = true)
@@ -277,15 +282,19 @@ fun ModuleInspectorPanel(
           ModuleType.AUDIO_OUT,
           ModuleType.AC_GENERATOR ->
             SourceIoInspectorSection(
+              moduleId = module.id,
               type = module.type,
               p = p,
               accent = accent,
               micPermissionGranted = micPermissionGranted,
               decodingFile = decodingFile,
+              telemetry = telemetry,
               onRequestMicPermission = onRequestMicPermission,
               onPickAudioFile = onPickAudioFile,
               onLoadBuiltInSample = onLoadBuiltInSample,
               onRestartAudioFile = onRestartAudioFile,
+              onToggleFilePlaying = onToggleFilePlaying,
+              onSeekAudioFile = onSeekAudioFile,
               onExportAudio = onExportAudio,
               onUpdateParams = onUpdateParams,
             )
@@ -302,7 +311,12 @@ fun ModuleInspectorPanel(
           ModuleType.REVERB,
           ModuleType.DELAY,
           ModuleType.BITCRUSHER,
-          ModuleType.NOISE_GATE ->
+          ModuleType.NOISE_GATE,
+          ModuleType.COMPRESSOR,
+          ModuleType.CHORUS_PHASER,
+          ModuleType.GRAPHIC_EQ,
+          ModuleType.LIMITER,
+          ModuleType.TREMOLO ->
             SynthAndEffectInspectorSection(
               module = module,
               p = p,
@@ -1437,18 +1451,25 @@ private fun AnalogAndPassiveInspectorSection(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SourceIoInspectorSection(
+  moduleId: String,
   type: ModuleType,
   p: ModuleParams,
   accent: Color,
   micPermissionGranted: Boolean,
   decodingFile: Boolean,
+  telemetry: AudioTelemetry,
   onRequestMicPermission: () -> Unit,
   onPickAudioFile: () -> Unit,
   onLoadBuiltInSample: (String) -> Unit,
   onRestartAudioFile: () -> Unit,
+  onToggleFilePlaying: (Boolean) -> Unit,
+  onSeekAudioFile: (Float) -> Unit,
   onExportAudio: () -> Unit,
   onUpdateParams: ((ModuleParams) -> ModuleParams) -> Unit,
 ) {
+  val posSec = telemetry.filePositionsSec[moduleId] ?: 0f
+  val durSec = (telemetry.fileDurationsSec[moduleId] ?: p.fileDurationSec).coerceAtLeast(p.fileDurationSec)
+
   when (type) {
     ModuleType.AUDIO_IN -> {
       FlowRow(
@@ -1493,14 +1514,19 @@ private fun SourceIoInspectorSection(
         }
       }
       if (p.inputSource == InputSourceMode.AUDIO_FILE) {
-        AudioFileControlRow(
+        AudioFileTransportPanel(
+          moduleId = moduleId,
           fileName = p.fileName,
-          durationSec = p.fileDurationSec,
+          positionSec = posSec,
+          durationSec = durSec,
           decoding = decodingFile,
+          filePlaying = p.filePlaying,
           fileLoop = p.fileLoop,
           accent = accent,
           onPickFile = onPickAudioFile,
+          onTogglePlay = { onToggleFilePlaying(!p.filePlaying) },
           onRestart = onRestartAudioFile,
+          onSeekFraction = onSeekAudioFile,
           onToggleLoop = { onUpdateParams { it.copy(fileLoop = !it.fileLoop) } },
         )
         BuiltInSampleChipsRow(
@@ -1520,14 +1546,19 @@ private fun SourceIoInspectorSection(
     }
 
     ModuleType.AUDIO_FILE -> {
-      AudioFileControlRow(
+      AudioFileTransportPanel(
+        moduleId = moduleId,
         fileName = p.fileName,
-        durationSec = p.fileDurationSec,
+        positionSec = posSec,
+        durationSec = durSec,
         decoding = decodingFile,
+        filePlaying = p.filePlaying,
         fileLoop = p.fileLoop,
         accent = accent,
         onPickFile = onPickAudioFile,
+        onTogglePlay = { onToggleFilePlaying(!p.filePlaying) },
         onRestart = onRestartAudioFile,
+        onSeekFraction = onSeekAudioFile,
         onToggleLoop = { onUpdateParams { it.copy(fileLoop = !it.fileLoop) } },
       )
       BuiltInSampleChipsRow(
@@ -2225,6 +2256,335 @@ private fun SynthAndEffectInspectorSection(
       ) { v -> onUpdateParams { it.copy(gateThreshold = v) } }
     }
 
+    ModuleType.COMPRESSOR -> {
+      @OptIn(ExperimentalLayoutApi::class)
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        FilterChip(
+          selected = false,
+          onClick = {
+            onUpdateParams {
+              it.copy(compThresholdDb = -16f, compRatio = 3.5f, attackSec = 0.015f, releaseSec = 0.20f, compMakeupDb = 4f)
+            }
+          },
+          label = { Text("Vocal", style = MaterialTheme.typography.labelSmall) },
+        )
+        FilterChip(
+          selected = false,
+          onClick = {
+            onUpdateParams {
+              it.copy(compThresholdDb = -20f, compRatio = 6.0f, attackSec = 0.008f, releaseSec = 0.14f, compMakeupDb = 7f)
+            }
+          },
+          label = { Text("Drum Punch", style = MaterialTheme.typography.labelSmall) },
+        )
+        FilterChip(
+          selected = false,
+          onClick = {
+            onUpdateParams {
+              it.copy(compThresholdDb = -24f, compRatio = 10.0f, attackSec = 0.004f, releaseSec = 0.25f, compMakeupDb = 9f)
+            }
+          },
+          label = { Text("Broadcast", style = MaterialTheme.typography.labelSmall) },
+        )
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Threshold",
+            valueText = "${p.compThresholdDb.toInt()} dB",
+            value = p.compThresholdDb,
+            range = -48f..-1f,
+            accent = accent,
+            testTag = "slider_comp_thresh",
+          ) { v -> onUpdateParams { it.copy(compThresholdDb = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Ratio",
+            valueText = "${"%.1f".format(p.compRatio)}:1",
+            value = p.compRatio,
+            range = 1.1f..20f,
+            accent = accent,
+            testTag = "slider_comp_ratio",
+          ) { v -> onUpdateParams { it.copy(compRatio = v) } }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Attack",
+            valueText = "${(p.attackSec * 1000).toInt()} ms",
+            value = p.attackSec,
+            range = 0.001f..0.15f,
+            accent = accent,
+            testTag = "slider_comp_attack",
+          ) { v -> onUpdateParams { it.copy(attackSec = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Release",
+            valueText = "${(p.releaseSec * 1000).toInt()} ms",
+            value = p.releaseSec,
+            range = 0.03f..0.8f,
+            accent = accent,
+            testTag = "slider_comp_release",
+          ) { v -> onUpdateParams { it.copy(releaseSec = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Make-up",
+            valueText = "${if (p.compMakeupDb >= 0) "+" else ""}${p.compMakeupDb.toInt()} dB",
+            value = p.compMakeupDb,
+            range = -6f..24f,
+            accent = SignalEmerald,
+            testTag = "slider_comp_makeup",
+          ) { v -> onUpdateParams { it.copy(compMakeupDb = v) } }
+        }
+      }
+    }
+
+    ModuleType.LIMITER -> {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+          selected = p.limiterSoftClip,
+          onClick = { onUpdateParams { it.copy(limiterSoftClip = true) } },
+          label = { Text("Soft Clip", style = MaterialTheme.typography.labelMedium) },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = accent.copy(alpha = 0.2f),
+              selectedLabelColor = accent,
+            ),
+          modifier = Modifier.testTag("limiter_mode_soft"),
+        )
+        FilterChip(
+          selected = !p.limiterSoftClip,
+          onClick = { onUpdateParams { it.copy(limiterSoftClip = false) } },
+          label = { Text("Hard Brickwall", style = MaterialTheme.typography.labelMedium) },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = accent.copy(alpha = 0.2f),
+              selectedLabelColor = accent,
+            ),
+          modifier = Modifier.testTag("limiter_mode_hard"),
+        )
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Pre-Drive",
+            valueText = "${if (p.limiterDriveDb >= 0) "+" else ""}${"%.1f".format(p.limiterDriveDb)} dB",
+            value = p.limiterDriveDb,
+            range = -6f..18f,
+            accent = accent,
+            testTag = "slider_limiter_drive",
+          ) { v -> onUpdateParams { it.copy(limiterDriveDb = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Limit Ceiling",
+            valueText = "${"%.1f".format(p.limiterCeilingDb)} dB",
+            value = p.limiterCeilingDb,
+            range = -18f..0f,
+            accent = SignalAmber,
+            testTag = "slider_limiter_ceiling",
+          ) { v -> onUpdateParams { it.copy(limiterCeilingDb = v) } }
+        }
+      }
+    }
+
+    ModuleType.CHORUS_PHASER -> {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+          selected = !p.fxIsPhaser,
+          onClick = { onUpdateParams { it.copy(fxIsPhaser = false) } },
+          label = { Text("Chorus", style = MaterialTheme.typography.labelMedium) },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = accent.copy(alpha = 0.2f),
+              selectedLabelColor = accent,
+            ),
+          modifier = Modifier.testTag("fx_mode_chorus"),
+        )
+        FilterChip(
+          selected = p.fxIsPhaser,
+          onClick = { onUpdateParams { it.copy(fxIsPhaser = true) } },
+          label = { Text("4-Stage Phaser", style = MaterialTheme.typography.labelMedium) },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = accent.copy(alpha = 0.2f),
+              selectedLabelColor = accent,
+            ),
+          modifier = Modifier.testTag("fx_mode_phaser"),
+        )
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "LFO Rate",
+            valueText = "${"%.2f".format(p.fxRateHz)} Hz",
+            value = p.fxRateHz,
+            range = 0.08f..8f,
+            accent = accent,
+            testTag = "slider_chorus_rate",
+          ) { v -> onUpdateParams { it.copy(fxRateHz = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Depth",
+            valueText = "${(p.fxDepth * 100).toInt()}%",
+            value = p.fxDepth,
+            range = 0f..1f,
+            accent = PhosphorCyan,
+            testTag = "slider_chorus_depth",
+          ) { v -> onUpdateParams { it.copy(fxDepth = v) } }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Feedback",
+            valueText = "${(p.fxFeedback * 100).toInt()}%",
+            value = p.fxFeedback,
+            range = -0.7f..0.7f,
+            accent = SignalAmber,
+            testTag = "slider_chorus_fb",
+          ) { v -> onUpdateParams { it.copy(fxFeedback = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Wet Mix",
+            valueText = "${(p.fxMix * 100).toInt()}%",
+            value = p.fxMix,
+            range = 0f..1f,
+            accent = accent,
+            testTag = "slider_chorus_mix",
+          ) { v -> onUpdateParams { it.copy(fxMix = v) } }
+        }
+      }
+    }
+
+    ModuleType.GRAPHIC_EQ -> {
+      @OptIn(ExperimentalLayoutApi::class)
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        FilterChip(
+          selected = p.geq60Db == 0f && p.geq250Db == 0f && p.geq1kDb == 0f && p.geq4kDb == 0f && p.geq12kDb == 0f,
+          onClick = {
+            onUpdateParams { it.copy(geq60Db = 0f, geq250Db = 0f, geq1kDb = 0f, geq4kDb = 0f, geq12kDb = 0f) }
+          },
+          label = { Text("Flat", style = MaterialTheme.typography.labelSmall) },
+        )
+        FilterChip(
+          selected = false,
+          onClick = {
+            onUpdateParams { it.copy(geq60Db = 9f, geq250Db = 4f, geq1kDb = 0f, geq4kDb = -1f, geq12kDb = 2f) }
+          },
+          label = { Text("Bass Boost", style = MaterialTheme.typography.labelSmall) },
+        )
+        FilterChip(
+          selected = false,
+          onClick = {
+            onUpdateParams { it.copy(geq60Db = 7f, geq250Db = 2f, geq1kDb = -5f, geq4kDb = 4f, geq12kDb = 8f) }
+          },
+          label = { Text("V-Scoop", style = MaterialTheme.typography.labelSmall) },
+        )
+        FilterChip(
+          selected = false,
+          onClick = {
+            onUpdateParams { it.copy(geq60Db = -6f, geq250Db = 1f, geq1kDb = 5f, geq4kDb = 6f, geq12kDb = 3f) }
+          },
+          label = { Text("Vocal Presence", style = MaterialTheme.typography.labelSmall) },
+        )
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "60 Hz",
+            valueText = "${if (p.geq60Db >= 0) "+" else ""}${p.geq60Db.toInt()}dB",
+            value = p.geq60Db,
+            range = -18f..18f,
+            accent = accent,
+            testTag = "slider_geq_60",
+          ) { v -> onUpdateParams { it.copy(geq60Db = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "250 Hz",
+            valueText = "${if (p.geq250Db >= 0) "+" else ""}${p.geq250Db.toInt()}dB",
+            value = p.geq250Db,
+            range = -18f..18f,
+            accent = accent,
+            testTag = "slider_geq_250",
+          ) { v -> onUpdateParams { it.copy(geq250Db = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "1 kHz",
+            valueText = "${if (p.geq1kDb >= 0) "+" else ""}${p.geq1kDb.toInt()}dB",
+            value = p.geq1kDb,
+            range = -18f..18f,
+            accent = accent,
+            testTag = "slider_geq_1k",
+          ) { v -> onUpdateParams { it.copy(geq1kDb = v) } }
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "4 kHz",
+            valueText = "${if (p.geq4kDb >= 0) "+" else ""}${p.geq4kDb.toInt()}dB",
+            value = p.geq4kDb,
+            range = -18f..18f,
+            accent = accent,
+            testTag = "slider_geq_4k",
+          ) { v -> onUpdateParams { it.copy(geq4kDb = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "12 kHz",
+            valueText = "${if (p.geq12kDb >= 0) "+" else ""}${p.geq12kDb.toInt()}dB",
+            value = p.geq12kDb,
+            range = -18f..18f,
+            accent = accent,
+            testTag = "slider_geq_12k",
+          ) { v -> onUpdateParams { it.copy(geq12kDb = v) } }
+        }
+      }
+    }
+
+    ModuleType.TREMOLO -> {
+      WaveformSelector(p.waveform, accent) { w ->
+        onUpdateParams { it.copy(waveform = w) }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Tremolo Rate",
+            valueText = "${"%.1f".format(p.fxRateHz)} Hz",
+            value = p.fxRateHz,
+            range = 0.2f..20f,
+            accent = accent,
+            testTag = "slider_tremolo_rate",
+          ) { v -> onUpdateParams { it.copy(fxRateHz = v) } }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+          ParamSlider(
+            label = "Depth",
+            valueText = "${(p.fxDepth * 100).toInt()}%",
+            value = p.fxDepth,
+            range = 0f..1f,
+            accent = SignalAmber,
+            testTag = "slider_tremolo_depth",
+          ) { v -> onUpdateParams { it.copy(fxDepth = v) } }
+        }
+      }
+    }
+
     else -> Unit
   }
 }
@@ -2260,70 +2620,160 @@ private fun BuiltInSampleChipsRow(
 }
 
 @Composable
-private fun AudioFileControlRow(
+private fun AudioFileTransportPanel(
+  moduleId: String,
   fileName: String,
+  positionSec: Float,
   durationSec: Float,
   decoding: Boolean,
+  filePlaying: Boolean,
   fileLoop: Boolean,
   accent: Color,
   onPickFile: () -> Unit,
+  onTogglePlay: () -> Unit,
   onRestart: () -> Unit,
+  onSeekFraction: (Float) -> Unit,
   onToggleLoop: () -> Unit,
 ) {
-  Row(
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
+  var isDragging by remember(moduleId) { mutableStateOf(false) }
+  var dragFrac by remember(moduleId) { mutableStateOf(0f) }
+
+  val safeDur = durationSec.coerceAtLeast(0f)
+  val liveFrac = if (safeDur > 0.01f) (positionSec / safeDur).coerceIn(0f, 1f) else 0f
+  val shownFrac = if (isDragging) dragFrac else liveFrac
+  val shownPosSec = (shownFrac * safeDur).coerceIn(0f, safeDur)
+  val remainingSec = (safeDur - shownPosSec).coerceAtLeast(0f)
+
+  Column(
+    verticalArrangement = Arrangement.spacedBy(6.dp),
     modifier =
       Modifier
         .fillMaxWidth()
-        .neuInset(cornerRadius = 10.dp, fillColor = LabInset)
-        .padding(horizontal = 8.dp, vertical = 6.dp),
+        .neuInset(cornerRadius = 12.dp, fillColor = LabInset)
+        .padding(horizontal = 8.dp, vertical = 8.dp),
   ) {
-    IconButton(
-      onClick = onPickFile,
-      enabled = !decoding,
-      modifier =
-        Modifier
-          .size(48.dp)
-          .neuRaised(cornerRadius = 10.dp, elevation = 3.dp, surfaceColor = accent)
-          .testTag("pick_audio_file_button"),
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      modifier = Modifier.fillMaxWidth(),
     ) {
-      Icon(Icons.Rounded.AudioFile, contentDescription = if (decoding) "Loading" else "Pick MP3/WAV", tint = Color.White)
-    }
-    Column(modifier = Modifier.weight(1f)) {
-      Text(
-        text = if (decoding) "Decoding..." else fileName.ifBlank { "Pick MP3/WAV or built-in sample" },
-        style = MaterialTheme.typography.labelMedium,
-        color = InkPrimary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      if (durationSec > 0f) {
+      IconButton(
+        onClick = onPickFile,
+        enabled = !decoding,
+        modifier =
+          Modifier
+            .size(48.dp)
+            .neuRaised(cornerRadius = 10.dp, elevation = 3.dp, surfaceColor = accent)
+            .testTag("pick_audio_file_button"),
+      ) {
+        Icon(Icons.Rounded.AudioFile, contentDescription = if (decoding) "Loading" else "Pick MP3/WAV", tint = Color.White)
+      }
+      Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = "${"%.1f".format(durationSec)}s • ${if (fileLoop) "Loop" else "1-Shot"}",
+          text = if (decoding) "Decoding..." else fileName.ifBlank { "Pick MP3/WAV or built-in sample" },
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+          color = InkPrimary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text =
+            when {
+              decoding -> "Fast decoding audio stream..."
+              safeDur > 0f -> "${formatTimeMmSs(safeDur)} total • ${if (fileLoop) "Loop" else "1-Shot"}"
+              else -> "No audio loaded"
+            },
           style = MaterialTheme.typography.labelSmall,
           color = InkSecondary,
         )
       }
+      IconButton(
+        onClick = onRestart,
+        modifier = Modifier.size(48.dp).testTag("restart_audio_file_button"),
+      ) {
+        Icon(Icons.Rounded.Replay, contentDescription = "Restart Audio File", tint = InkPrimary)
+      }
+      IconButton(
+        onClick = onToggleLoop,
+        modifier =
+          Modifier
+            .size(48.dp)
+            .neuInset(
+              cornerRadius = 10.dp,
+              fillColor = if (fileLoop) accent.copy(alpha = 0.22f) else LabInset,
+            )
+            .testTag("loop_audio_file_button"),
+      ) {
+        Icon(
+          Icons.Rounded.Repeat,
+          contentDescription = "Loop Toggle",
+          tint = if (fileLoop) accent else InkSecondary,
+        )
+      }
     }
-    IconButton(onClick = onRestart, modifier = Modifier.size(48.dp)) {
-      Icon(Icons.Rounded.Replay, contentDescription = "Restart Audio File", tint = InkPrimary)
-    }
-    IconButton(
-      onClick = onToggleLoop,
-      modifier =
-        Modifier
-          .size(48.dp)
-          .neuInset(
-            cornerRadius = 10.dp,
-            fillColor = if (fileLoop) accent.copy(alpha = 0.22f) else LabInset,
+
+    if (safeDur > 0f) {
+      Slider(
+        value = shownFrac,
+        onValueChange = { frac ->
+          isDragging = true
+          dragFrac = frac.coerceIn(0f, 1f)
+          onSeekFraction(dragFrac)
+        },
+        onValueChangeFinished = {
+          onSeekFraction(dragFrac)
+          isDragging = false
+        },
+        valueRange = 0f..1f,
+        colors =
+          SliderDefaults.colors(
+            thumbColor = accent,
+            activeTrackColor = accent,
+            inactiveTrackColor = LabSurfaceBorder,
           ),
-    ) {
-      Icon(
-        Icons.Rounded.Repeat,
-        contentDescription = "Loop Toggle",
-        tint = if (fileLoop) accent else InkSecondary,
+        modifier = Modifier.fillMaxWidth().height(32.dp).testTag("audio_file_seek_slider"),
       )
+
+      Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+      ) {
+        Text(
+          text = formatTimeMmSs(shownPosSec),
+          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+          color = InkPrimary,
+          modifier = Modifier.testTag("audio_file_elapsed"),
+        )
+        Text(
+          text = "-${formatTimeMmSs(remainingSec)} • ${formatTimeMmSs(safeDur)}",
+          style = MaterialTheme.typography.labelSmall,
+          color = InkSecondary,
+          modifier = Modifier.testTag("audio_file_remaining"),
+        )
+      }
+
+      Button(
+        onClick = onTogglePlay,
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = if (filePlaying) SignalAmber.copy(alpha = 0.20f) else SignalEmerald,
+            contentColor = if (filePlaying) SignalAmber else Color.White,
+          ),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("audio_file_play_pause"),
+      ) {
+        Icon(
+          imageVector = if (filePlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+          contentDescription = if (filePlaying) "Pause Track" else "Play Track",
+          modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+          text = if (filePlaying) "PAUSE TRACK" else "PLAY TRACK",
+          style = MaterialTheme.typography.labelLarge,
+        )
+      }
     }
   }
 }

@@ -69,7 +69,7 @@ data class WorkspaceAutosaveDocument(
 )
 
 object EmbeddedAudioCodec {
-  private const val MAX_RAW_SAMPLES = 44100 * 30 // cap ultra-long files for fast JSON I/O
+  private const val MAX_RAW_SAMPLES = 44100 * 120 // cap ultra-long files for fast JSON I/O
 
   fun encodeClip(
     moduleId: String,
@@ -87,8 +87,13 @@ object EmbeddedAudioCodec {
         pcm16GzipBase64 = "",
       )
     }
-    val step = if (samples.size > MAX_RAW_SAMPLES) 2 else 1
-    val effectiveRate = AudioCircuitEngine.SAMPLE_RATE / step
+    val step =
+      if (samples.size > MAX_RAW_SAMPLES) {
+        ((samples.size + MAX_RAW_SAMPLES - 1) / MAX_RAW_SAMPLES).coerceAtLeast(2)
+      } else {
+        1
+      }
+    val effectiveRate = (AudioCircuitEngine.SAMPLE_RATE / step).coerceAtLeast(1000)
     val len = (samples.size / step).coerceAtMost(MAX_RAW_SAMPLES)
     val pcmBytes = ByteArray(len * 2)
     var bIdx = 0
@@ -128,14 +133,23 @@ object EmbeddedAudioCodec {
         val s16 = (hi shl 8) or lo
         decoded[i] = (s16 / 32768f).coerceIn(-1f, 1f)
       }
-      // If saved downsampled at 22050 Hz, linearly upsample 2x back to 44100 Hz
-      if (clip.sampleRate in 1000..30000) {
-        val up = FloatArray(rawCount * 2)
+      // If saved downsampled, linearly upsample back to 44100 Hz
+      val upsampleFactor =
+        if (clip.sampleRate in 500..38000) {
+          (AudioCircuitEngine.SAMPLE_RATE.toFloat() / clip.sampleRate.toFloat()).roundToInt().coerceIn(2, 8)
+        } else {
+          1
+        }
+      if (upsampleFactor > 1) {
+        val up = FloatArray(rawCount * upsampleFactor)
         for (i in 0 until rawCount) {
           val a = decoded[i]
           val b = if (i + 1 < rawCount) decoded[i + 1] else a
-          up[i * 2] = a
-          up[i * 2 + 1] = (a + b) * 0.5f
+          val base = i * upsampleFactor
+          for (k in 0 until upsampleFactor) {
+            val t = k.toFloat() / upsampleFactor.toFloat()
+            up[base + k] = a + (b - a) * t
+          }
         }
         up
       } else {

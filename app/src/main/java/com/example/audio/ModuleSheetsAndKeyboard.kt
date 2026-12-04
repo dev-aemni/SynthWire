@@ -65,7 +65,8 @@ private enum class CatalogFilterTab(val label: String) {
   SPEAKERS_VIS("Woofers & Vis"),
   AMPS("Amps"),
   PARTS("Parts"),
-  SOURCES("Sources & FX"),
+  STUDIO_FX("Studio FX"),
+  SOURCES("Sources & I/O"),
 }
 
 private data class ModuleCatalogEntry(
@@ -106,7 +107,17 @@ private val moduleCatalog =
     ModuleCatalogEntry(ModuleType.INDUCTOR, "1–500 mH"),
     ModuleCatalogEntry(ModuleType.NPN_TRANSISTOR, "C / B / E"),
     ModuleCatalogEntry(ModuleType.DIODE_CLIPPER, "Si/Ge/LED"),
-    // Sources & Utilities / FX
+    // Studio FX (Audacity-style DSP Suite)
+    ModuleCatalogEntry(ModuleType.COMPRESSOR, "Audacity Comp"),
+    ModuleCatalogEntry(ModuleType.GRAPHIC_EQ, "5-Band EQ"),
+    ModuleCatalogEntry(ModuleType.LIMITER, "Peak Limiter"),
+    ModuleCatalogEntry(ModuleType.CHORUS_PHASER, "Mod FX"),
+    ModuleCatalogEntry(ModuleType.TREMOLO, "LFO Gate"),
+    ModuleCatalogEntry(ModuleType.REVERB, "Hall / Room"),
+    ModuleCatalogEntry(ModuleType.DELAY, "Echo Line"),
+    ModuleCatalogEntry(ModuleType.BITCRUSHER, "Lo-Fi Bits"),
+    ModuleCatalogEntry(ModuleType.NOISE_GATE, "Gate Clamp"),
+    // Sources & Utilities
     ModuleCatalogEntry(ModuleType.AUDIO_IN, "Multi-In OK"),
     ModuleCatalogEntry(ModuleType.KICK_DRUM, "Single Kick Hit"),
     ModuleCatalogEntry(ModuleType.AUDIO_FILE, "MP3/WAV/Samples"),
@@ -120,10 +131,6 @@ private val moduleCatalog =
     ModuleCatalogEntry(ModuleType.VOLUME_CONTROL, "In [Vol] Out"),
     ModuleCatalogEntry(ModuleType.MIXER, "2–6 Ch Mix"),
     ModuleCatalogEntry(ModuleType.SIGNAL_SPLITTER, "1→2 Divider"),
-    ModuleCatalogEntry(ModuleType.REVERB, "Hall / Room"),
-    ModuleCatalogEntry(ModuleType.DELAY, "Echo Line"),
-    ModuleCatalogEntry(ModuleType.BITCRUSHER, "Lo-Fi Bits"),
-    ModuleCatalogEntry(ModuleType.NOISE_GATE, "Gate Clamp"),
     ModuleCatalogEntry(ModuleType.AUDIO_OUT, "Single Out"),
   )
 
@@ -150,10 +157,24 @@ fun AddModuleBottomSheet(
           moduleCatalog.filter { it.type.category == ModuleCategory.AMPLIFIER }
         CatalogFilterTab.PARTS ->
           moduleCatalog.filter { it.type.category == ModuleCategory.PASSIVE }
+        CatalogFilterTab.STUDIO_FX ->
+          moduleCatalog.filter {
+            it.type == ModuleType.COMPRESSOR ||
+              it.type == ModuleType.GRAPHIC_EQ ||
+              it.type == ModuleType.LIMITER ||
+              it.type == ModuleType.CHORUS_PHASER ||
+              it.type == ModuleType.TREMOLO ||
+              it.type == ModuleType.REVERB ||
+              it.type == ModuleType.DELAY ||
+              it.type == ModuleType.BITCRUSHER ||
+              it.type == ModuleType.NOISE_GATE ||
+              it.type == ModuleType.FILTER ||
+              it.type == ModuleType.BASS ||
+              it.type == ModuleType.TREBLE
+          }
         CatalogFilterTab.SOURCES ->
           moduleCatalog.filter {
             it.type.category == ModuleCategory.SOURCE ||
-              it.type.category == ModuleCategory.FILTER_EQ ||
               it.type.category == ModuleCategory.MODULATION ||
               it.type.category == ModuleCategory.UTILITY ||
               it.type.category == ModuleCategory.IO
